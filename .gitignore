@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+.audit-your-prof/
+*.log
+_site/
+tmp/

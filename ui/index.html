@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Audit Your Prof — Local Lab & Paper Verification</title>
+  <style>
+    :root {
+      --bg: #fafafa; --surface: #ffffff; --soft: #f4f4f5; --border: #e4e4e7;
+      --text: #09090b; --muted: #52525b; --subtle: #71717a;
+      --accent: #2563eb; --accent-dark: #1d4ed8; --accent-soft: #eff6ff;
+      --ok: #15803d; --ok-bg: #dcfce7;
+      --warn: #b45309; --warn-bg: #fef3c7;
+      --bad: #dc2626; --bad-bg: #fee2e2;
+      --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.04);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(255,255,255,.94); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar {
+      max-width: 1240px; margin: 0 auto; padding: 12px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+    .logo {
+      width: 30px; height: 30px; border-radius: 8px; background: #111827; color: #fff;
+      display: grid; place-items: center; font-size: 12px; font-weight: 800; letter-spacing: -.03em;
+    }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab {
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      padding: 7px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .tab:hover { background: var(--soft); color: var(--text); }
+    .tab.active { background: var(--accent-soft); color: var(--accent); border-color: #bfdbfe; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600;
+      padding: 2px 8px; border-radius: 999px; background: var(--soft); color: var(--muted);
+    }
+    .pill.ok { background: var(--ok-bg); color: var(--ok); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .pill.bad { background: var(--bad-bg); color: var(--bad); }
+    .pill.accent { background: var(--accent-soft); color: var(--accent); }
+    main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 64px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 20px; box-shadow: var(--shadow); margin-bottom: 18px;
+    }
+    h1, h2, h3 { margin: 0 0 10px; letter-spacing: -.02em; }
+    h1 { font-size: 24px; }
+    h2 { font-size: 17px; }
+    h3 { font-size: 14.5px; }
+    p.muted, .muted { color: var(--muted); font-size: 13.5px; margin: 0 0 12px; }
+    label { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 10px 0 4px; }
+    input[type=text], textarea, select {
+      width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px;
+      font: inherit; font-size: 13.5px; background: #fff; color: var(--text);
+    }
+    input:focus, textarea:focus, select:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px;
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+      font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { background: var(--soft); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary:hover { background: var(--accent-dark); }
+    .btn.danger { background: var(--bad-bg); border-color: #fecaca; color: var(--bad); }
+    .btn.sm { padding: 5px 10px; font-size: 12px; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .spacer { flex: 1; }
+    .banner {
+      padding: 12px 14px; border-radius: 10px; font-size: 13px; margin-bottom: 16px;
+      background: var(--accent-soft); border: 1px solid #bfdbfe; color: #1e3a8a;
+    }
+    .banner.warn { background: var(--warn-bg); border-color: #fde68a; color: #78350f; }
+    .banner.err { background: var(--bad-bg); border-color: #fecaca; color: #991b1b; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--subtle); }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+    .kpi .num { font-size: 24px; font-weight: 750; letter-spacing: -.03em; }
+    .kpi .lbl { font-size: 12px; color: var(--muted); }
+    .hidden { display: none !important; }
+    pre {
+      background: #0f172a; color: #f8fafc; padding: 14px; border-radius: 10px;
+      overflow-x: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap;
+    }
+    .checklist { margin: 8px 0 0 18px; padding: 0; font-size: 12.5px; color: var(--muted); }
+    .checklist li { margin-bottom: 4px; }
+    #toast {
+      position: fixed; bottom: 20px; right: 20px; background: #111827; color: #fff;
+      padding: 10px 14px; border-radius: 10px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.2);
+      z-index: 50; display: none;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div class="brand">
+        <div class="logo">AYP</div>
+        <span>Audit Your Prof</span>
+        <span class="pill ok">Local-First · Private</span>
+        <span id="activeTitlePill" class="pill hidden"></span>
+      </div>
+      <nav class="tabs" id="navTabs">
+        <button class="tab active" data-tab="start">1. Start &amp; My Labs</button>
+        <button class="tab" data-tab="confirm">2. Confirm Person</button>
+        <button class="tab" data-tab="papers">3. Papers &amp; Lab Network</button>
+        <button class="tab" data-tab="findings">4. Inspect Findings</button>
+        <button class="tab" data-tab="brief">5. Due-Diligence Brief</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div id="errorBanner" class="banner err hidden"></div>
+
+    <!-- TAB 1: START & MY LABS -->
+    <section id="tab-start">
+      <div class="banner">
+        <strong>Private &amp; Evidence-Only:</strong> Everything runs locally on your laptop. Searches are never logged on a central server, no professor is given a "score" or "grade," and automated flags always require visual confirmation against the original PDF.
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Start from a Professor &amp; University</h2>
+          <p class="muted">Vetting a prospective PhD/Master's advisor or lab? Search by name + university to confirm the exact researcher before scanning.</p>
+          <label for="inName">Professor / Researcher Name</label>
+          <input id="inName" type="text" placeholder="e.g., Jane Smith" />
+          <label for="inAff">University or Institution</label>
+          <input id="inAff" type="text" placeholder="e.g., State University" />
+          <label for="inOrcid">ORCID (optional, highest accuracy)</label>
+          <input id="inOrcid" type="text" placeholder="e.g., 0000-0002-1234-5678" />
+          <div class="row" style="margin-top:14px;">
+            <button class="btn primary" id="btnSeedAuthor">Find Researcher Profiles</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Start from a Paper Link or DOI</h2>
+          <p class="muted">Have a paper from a syllabus, journal club, or lab website? Paste its DOI or URL to spider out the authors' other published works.</p>
+          <label for="inPaper">Paper DOI or Publisher URL</label>
+          <input id="inPaper" type="text" placeholder="e.g., 10.1038/... or https://doi.org/..." />
+          <div class="row" style="margin-top:14px;">
+            <button class="btn primary" id="btnSeedPaper">Resolve Paper &amp; Authors</button>
+          </div>
+          <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;" />
+          <h3>Want to explore first?</h3>
+          <p class="muted">Open the bundled fictional <strong>Meridian State University Demo Lab</strong> to test homonym exclusion, statistical checks, and the due-diligence brief completely offline.</p>
+          <button class="btn" id="btnCloneDemo">Open Demo Lab Walkthrough</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <h2 style="margin:0;">Saved Local Lab Audits</h2>
+          <span class="spacer"></span>
+          <button class="btn sm" id="btnRefreshHub">Refresh</button>
+        </div>
+        <div id="hubList" style="margin-top:12px;"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CONFIRM PERSON -->
+    <section id="tab-confirm" class="hidden">
+      <div class="card">
+        <div class="row">
+          <div>
+            <h2>Confirm the Exact Researcher (Zero-Homonym Gate)</h2>
+            <p class="muted">Academic databases frequently merge common names or split one professor across multiple IDs. Verify sample titles and institutions before spidering.</p>
+          </div>
+          <span class="spacer"></span>
+          <button class="btn primary" id="btnConfirmAndExpand">Confirm Selected &amp; Spider Papers</button>
+        </div>
+        <div id="candidateList" style="margin-top:12px;"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: PAPERS & LAB NETWORK -->
+    <section id="tab-papers" class="hidden">
+      <div class="kpi-grid" id="papersKpis"></div>
+      <div class="card">
+        <div class="row">
+          <h2 style="margin:0;">Disambiguated Papers &amp; Lab Network</h2>
+          <span class="spacer"></span>
+          <button class="btn sm" id="btnScreen">Check PubBug Clearinghouse</button>
+          <button class="btn sm" id="btnFetchPdfs">Download OA PDFs (15)</button>
+          <button class="btn sm primary" id="btnExpandTier2">Expand Lab Co-Authors (Tier 2)</button>
+        </div>
+        <div class="row" style="margin-top:12px;">
+          <select id="filterTier" style="max-width:220px;">
+            <option value="all">All admitted tiers</option>
+            <option value="seed">Seed paper</option>
+            <option value="tier1">Professor's works (Tier 1)</option>
+            <option value="tier2">Lab &amp; Co-authors (Tier 2)</option>
+            <option value="needs_verification">Needs p.1 verification</option>
+          </select>
+          <select id="filterStatus" style="max-width:220px;">
+            <option value="all">All review statuses</option>
+            <option value="unaudited">Unaudited</option>
+            <option value="flagged_unverified">Flagged (unverified)</option>
+            <option value="verified_discrepancy">Verified discrepancy</option>
+            <option value="clean">Clean</option>
+          </select>
+        </div>
+        <div id="papersTableWrap" style="margin-top:12px; overflow-x:auto;"></div>
+      </div>
+
+      <div class="card" id="coauthorCard">
+        <h3>Recurring Lab Collaborators (Tier-2 Candidates)</h3>
+        <p class="muted">Co-authors who appear on 2+ confirmed papers with the professor. Expand only the collaborators you want to include.</p>
+        <div id="coauthorList"></div>
+      </div>
+
+      <div class="card">
+        <h3>Excluded Homonyms Audit Log</h3>
+        <p class="muted">Papers excluded because they belonged to a different researcher with a similar name.</p>
+        <div id="homonymLog"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: INSPECT FINDINGS -->
+    <section id="tab-findings" class="hidden">
+      <div class="card">
+        <div class="row">
+          <div style="flex:1;min-width:260px;">
+            <label for="selectInspectPaper" style="margin-top:0;">Select Paper to Inspect</label>
+            <select id="selectInspectPaper"></select>
+          </div>
+          <button class="btn sm" id="btnScanSelected">Run Local PubBug Scan</button>
+          <button class="btn sm" id="btnAiPrompt">Copy AI Verification Prompt</button>
+          <button class="btn sm primary" id="btnHandoff">PubBug Draft Handoff</button>
+        </div>
+        <div id="inspectBody" style="margin-top:16px;"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: DUE-DILIGENCE BRIEF -->
+    <section id="tab-brief" class="hidden">
+      <div class="card">
+        <div class="row">
+          <div>
+            <h2>Private Lab Due-Diligence Brief &amp; Spider Report</h2>
+            <p class="muted">Export a clean summary for your own grad-school decision, a journal club worksheet, or a full spider CSV/DOI queue.</p>
+          </div>
+          <span class="spacer"></span>
+          <button class="btn sm" id="btnExportBundle">Export All Files to Disk</button>
+          <button class="btn sm primary" id="btnToggleReportMode">Switch Brief / Full Spider Report</button>
+        </div>
+        <pre id="briefPreview" style="margin-top:14px;">Select or start a lab audit to generate a brief.</pre>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast"></div>
+
+  <script>
+    const state = { activeDir: null, manifest: null, analytics: null, reportMode: "brief", selectedPaperId: null };
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => { el.style.display = "none"; }, 3200);
+    }
+    function showError(msg) {
+      const el = document.getElementById("errorBanner");
+      if (!msg) { el.classList.add("hidden"); el.textContent = ""; return; }
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+    async function api(path, opts = {}) {
+      showError("");
+      const res = await fetch(path, {
+        headers: { "Content-Type": "application/json" },
+        ...opts,
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      });
+      const ct = res.headers.get("content-type") || "";
+      const data = ct.includes("application/json") ? await res.json() : await res.text();
+      if (!res.ok) throw new Error(data?.error || data || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function switchTab(tabId) {
+      document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
+      ["start", "confirm", "papers", "findings", "brief"].forEach((id) => {
+        document.getElementById(`tab-${id}`).classList.toggle("hidden", id !== tabId);
+      });
+      if (tabId === "brief") loadBriefPreview();
+    }
+
+    document.getElementById("navTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".tab");
+      if (btn) switchTab(btn.dataset.tab);
+    });
+
+    async function loadHub() {
+      const data = await api("/api/hub/labs");
+      const wrap = document.getElementById("hubList");
+      if (!data.labs.length) {
+        wrap.innerHTML = `<p class="muted">No local lab audits yet. Search a professor above or open the Demo Lab.</p>`;
+        return;
+      }
+      wrap.innerHTML = data.labs.map((l) => `
+        <div class="row" style="padding:10px 0;border-bottom:1px solid var(--border);">
+          <div>
+            <strong>${esc(l.title)}</strong>
+            <span class="pill ${l.kind === "example" ? "accent" : ""}">${esc(l.kind)}</span>
+            <div class="muted" style="margin:2px 0 0;">${esc(l.badge)} · ${l.totalWorks} works · ${l.auditedCount} inspected · ${l.excludedHomonymsCount} homonyms excluded</div>
+          </div>
+          <span class="spacer"></span>
+          <button class="btn sm primary" onclick="openLab('${esc(l.dir)}')">Open</button>
+        </div>
+      `).join("");
+    }
+
+    window.openLab = async (dir) => {
+      try {
+        const res = await api("/api/hub/open", { method: "POST", body: { dir } });
+        applyState(res);
+        switchTab((res.manifest.works || []).length > 0 ? "papers" : "confirm");
+      } catch (e) { showError(e.message); }
+    };
+
+    function applyState(data) {
+      state.activeDir = data.activeDir || state.activeDir;
+      state.manifest = data.manifest;
+      state.analytics = data.analytics;
+      const pill = document.getElementById("activeTitlePill");
+      if (state.manifest) {
+        pill.textContent = state.manifest.title;
+        pill.classList.remove("hidden");
+      } else {
+        pill.classList.add("hidden");
+      }
+      renderConfirm();
+      renderPapers();
+      renderFindingsTab();
+    }
+
+    function renderConfirm() {
+      const m = state.manifest;
+      const el = document.getElementById("candidateList");
+      if (!m) { el.innerHTML = `<p class="muted">Start an audit first.</p>`; return; }
+      const cands = m.candidateAuthors || [];
+      if (!cands.length) {
+        el.innerHTML = `<p class="muted">No candidate profiles found. Try adding an ORCID or starting from a specific paper DOI.</p>`;
+        return;
+      }
+      el.innerHTML = cands.map((c) => `
+        <div class="card" style="box-shadow:none;margin-bottom:12px;">
+          <div class="row">
+            <input type="checkbox" class="cand-check" value="${esc(c.id)}" ${c.confirmed ? "checked" : ""} style="width:18px;height:18px;" />
+            <strong>${esc(c.name)}</strong>
+            <span class="pill">${esc(c.id)}</span>
+            ${c.orcid ? `<span class="pill ok">ORCID ${esc(c.orcid)}</span>` : `<span class="pill">No ORCID</span>`}
+            <span class="pill">${c.worksCount || 0} works</span>
+          </div>
+          <div class="muted" style="margin-top:6px;">Affiliations: ${esc((c.affiliations || []).join(" · ") || "Not listed")}</div>
+          ${(c.warnings || []).map((w) => `<div class="banner warn" style="margin:8px 0 0;padding:8px 10px;">⚠ ${esc(w)}</div>`).join("")}
+          ${(c.sampleWorks || []).length ? `<ul class="checklist">${c.sampleWorks.map((sw) => `<li><strong>${esc(sw.year || "n.d.")}</strong> — ${esc(sw.title)} <em>(${esc(sw.venue || "venue n/a")})</em></li>`).join("")}</ul>` : ""}
+        </div>
+      `).join("");
+    }
+
+    function renderPapers() {
+      const m = state.manifest;
+      const a = state.analytics;
+      if (!m || !a) return;
+      document.getElementById("papersKpis").innerHTML = [
+        [a.overall.totalWorks, "Admitted Papers"],
+        [a.overall.oaCount, "Open-Access PDFs"],
+        [a.overall.auditedCount, "Locally Inspected"],
+        [a.overall.verifiedDiscrepancyPapers, "Verified Discrepancies"],
+        [a.overall.retractedCount + a.overall.correctionCount, "Retractions / Corrections"],
+        [a.excludedHomonymsCount, "Homonyms Excluded"],
+      ].map(([n, l]) => `<div class="kpi"><div class="num">${n}</div><div class="lbl">${l}</div></div>`).join("");
+
+      const tierFilter = document.getElementById("filterTier").value;
+      const statusFilter = document.getElementById("filterStatus").value;
+      const works = (m.works || []).filter((w) => {
+        if (tierFilter !== "all" && w.tier !== tierFilter) return false;
+        if (statusFilter !== "all" && w.reviewStatus !== statusFilter) return false;
+        return true;
+      });
+
+      document.getElementById("papersTableWrap").innerHTML = `
+        <table>
+          <thead><tr><th>Tier</th><th>Year</th><th>Paper &amp; Venue</th><th>Flags &amp; Metadata</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${works.map((w) => `
+              <tr>
+                <td><span class="pill ${w.tier === "seed" ? "accent" : ""}">${esc(w.tier)}</span></td>
+                <td>${esc(w.year || "—")}</td>
+                <td>
+                  <strong>${esc(w.title)}</strong>
+                  <div class="muted" style="margin:2px 0 0;">
+                    ${esc(w.venue || w.publisher || "—")} ${w.doi ? `· <a href="https://doi.org/${esc(w.doi)}" target="_blank" rel="noreferrer">${esc(w.doi)}</a>` : ""}
+                  </div>
+                  <div class="muted" style="font-size:12px;">Matched: ${esc((w.matchedAuthors || []).join(", "))} (${esc(w.disambiguationReason || "confirmed")})</div>
+                </td>
+                <td>
+                  ${w.isRetracted ? `<span class="pill bad">Retracted</span> ` : ""}
+                  ${w.hasCorrection ? `<span class="pill warn">Correction</span> ` : ""}
+                  ${w.clearinghouseMatch ? `<span class="pill warn">PubBug Record</span> ` : ""}
+                  ${w.localPdfPath ? `<span class="pill ok">Local PDF</span> ` : w.oaPdfUrl ? `<span class="pill">OA Link</span> ` : `<span class="pill">Paywalled/No PDF</span> `}
+                  ${(w.findings || []).length ? `<span class="pill bad">${w.findings.length} flag(s)</span>` : ""}
+                </td>
+                <td><span class="pill ${w.reviewStatus === "verified_discrepancy" ? "bad" : w.reviewStatus === "clean" ? "ok" : w.reviewStatus === "flagged_unverified" ? "warn" : ""}">${esc(w.reviewStatus)}</span></td>
+                <td>
+                  <div class="row" style="gap:6px;">
+                    <button class="btn sm" onclick="inspectPaper('${esc(w.id)}')">Inspect</button>
+                    <button class="btn sm danger" onclick="excludePaper('${esc(w.id)}')">Homonym</button>
+                  </div>
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+
+      const co = m.recurringCoauthors || [];
+      document.getElementById("coauthorList").innerHTML = co.length
+        ? co.map((c) => `<span class="pill" style="margin:4px;">${esc(c.name)} (${c.sharedWorksCount} shared${c.sameInstitutionAsSeed ? " · same inst." : ""})</span>`).join("")
+        : `<p class="muted">No recurring co-authors (2+ shared papers) detected yet.</p>`;
+
+      const hom = m.excludedHomonyms || [];
+      document.getElementById("homonymLog").innerHTML = hom.length
+        ? `<ul class="checklist">${hom.map((h) => `<li><code>${esc(h.doi || h.openalexId || "—")}</code> — <strong>${esc(h.title || "Untitled")}</strong>: ${esc(h.reason)}</li>`).join("")}</ul>`
+        : `<p class="muted">No homonyms excluded yet.</p>`;
+    }
+
+    window.inspectPaper = (id) => {
+      state.selectedPaperId = id;
+      renderFindingsTab();
+      switchTab("findings");
+    };
+
+    window.excludePaper = async (id) => {
+      const reason = prompt("Why is this paper a homonym / different author?", "Different researcher verified on PDF page 1");
+      if (!reason) return;
+      try {
+        const res = await api("/api/paper/exclude-homonym", { method: "POST", body: { paperId: id, reason } });
+        applyState(res);
+        toast("Paper moved to excluded homonyms log.");
+      } catch (e) { showError(e.message); }
+    };
+
+    function renderFindingsTab() {
+      const m = state.manifest;
+      const sel = document.getElementById("selectInspectPaper");
+      const body = document.getElementById("inspectBody");
+      if (!m || !(m.works || []).length) {
+        sel.innerHTML = "";
+        body.innerHTML = `<p class="muted">No papers in the current audit yet.</p>`;
+        return;
+      }
+      sel.innerHTML = m.works.map((w) => `<option value="${esc(w.id)}">[${esc(w.tier)}] ${esc(w.year || "n.d.")} — ${esc(w.title.slice(0, 80))} (${(w.findings || []).length} flags)</option>`).join("");
+      if (state.selectedPaperId && m.works.some((w) => w.id === state.selectedPaperId)) {
+        sel.value = state.selectedPaperId;
+      } else {
+        state.selectedPaperId = m.works[0].id;
+        sel.value = state.selectedPaperId;
+      }
+      const paper = m.works.find((w) => w.id === sel.value);
+      if (!paper) return;
+
+      const findingsHtml = (paper.findings || []).length
+        ? paper.findings.map((f) => `
+          <div class="card" style="box-shadow:none;margin-bottom:12px;">
+            <div class="row">
+              <span class="pill bad">${esc(f.severity || "MEDIUM")}</span>
+              <span class="pill">${esc(f.detector)}</span>
+              <strong>${esc(f.studentGuide?.plainTitle || f.label)}</strong>
+            </div>
+            <p style="margin:8px 0 4px;"><strong>Detail:</strong> ${esc(f.label)} ${f.reported ? `· Reported: <code>${esc(f.reported)}</code>` : ""} ${f.computed ? `· Recomputed: <code>${esc(f.computed)}</code>` : ""}</p>
+            ${f.excerpt ? `<p class="muted" style="font-family:ui-monospace,monospace;font-size:12px;">"${esc(f.excerpt)}"</p>` : ""}
+            ${f.studentGuide ? `
+              <p class="muted"><strong>What this means:</strong> ${esc(f.studentGuide.whatItMeans)}</p>
+              <strong style="font-size:12.5px;">Check on the original PDF before concluding:</strong>
+              <ul class="checklist">${(f.studentGuide.checkBeforeConcluding || []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+            ` : ""}
+          </div>
+        `).join("")
+        : `<p class="muted">No deterministic flags recorded yet. Click "Run Local PubBug Scan" if a local PDF is attached.</p>`;
+
+      body.innerHTML = `
+        <div class="row" style="margin-bottom:12px;">
+          <div>
+            <h3>${esc(paper.title)}</h3>
+            <div class="muted">${esc(paper.venue || "—")} · ${esc(paper.year || "n.d.")} · DOI: <code>${esc(paper.doi || "none")}</code></div>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div>
+            <label for="revStatus">Reviewer Status</label>
+            <select id="revStatus">
+              ${["unaudited","clean","flagged_unverified","verified_discrepancy","needs_verification","false_positive","published"].map((st) => `<option value="${st}" ${paper.reviewStatus === st ? "selected" : ""}>${st}</option>`).join("")}
+            </select>
+          </div>
+          <div>
+            <label for="revNote">Verification Note (cite page / table)</label>
+            <input id="revNote" type="text" value="${esc(paper.reviewNote || "")}" placeholder="e.g., Confirmed Table 2 p.5 visually against PDF" />
+          </div>
+        </div>
+        <div class="row" style="margin-bottom:16px;">
+          <button class="btn sm primary" id="btnSaveReview">Save Verification Status</button>
+          ${paper.oaPdfUrl ? `<a class="btn sm" href="${esc(paper.oaPdfUrl)}" target="_blank" rel="noreferrer">Open Publisher OA PDF</a>` : ""}
+        </div>
+        <div id="handoffBox"></div>
+        ${findingsHtml}
+      `;
+
+      document.getElementById("btnSaveReview").onclick = async () => {
+        try {
+          const res = await api("/api/paper/review", {
+            method: "POST",
+            body: {
+              paperId: paper.id,
+              reviewStatus: document.getElementById("revStatus").value,
+              reviewNote: document.getElementById("revNote").value,
+            },
+          });
+          applyState(res);
+          toast("Saved verification status.");
+        } catch (e) { showError(e.message); }
+      };
+    }
+
+    async function loadBriefPreview() {
+      if (!state.manifest) return;
+      try {
+        const text = await api(state.reportMode === "brief" ? "/api/export/brief" : "/api/export/report");
+        document.getElementById("briefPreview").textContent = text;
+      } catch (e) { showError(e.message); }
+    }
+
+    // Event bindings
+    document.getElementById("btnSeedAuthor").onclick = async () => {
+      try {
+        toast("Searching OpenAlex & ROR...");
+        const res = await api("/api/seed/author", {
+          method: "POST",
+          body: {
+            name: document.getElementById("inName").value,
+            affiliation: document.getElementById("inAff").value,
+            orcid: document.getElementById("inOrcid").value,
+          },
+        });
+        applyState(res);
+        loadHub();
+        switchTab("confirm");
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnSeedPaper").onclick = async () => {
+      try {
+        toast("Resolving DOI metadata...");
+        const res = await api("/api/seed/paper", {
+          method: "POST",
+          body: { input: document.getElementById("inPaper").value },
+        });
+        applyState(res);
+        loadHub();
+        switchTab("confirm");
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnCloneDemo").onclick = async () => {
+      try {
+        const res = await api("/api/hub/clone-demo", { method: "POST" });
+        applyState(res);
+        loadHub();
+        switchTab("papers");
+        toast("Opened Meridian State Demo Lab.");
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnConfirmAndExpand").onclick = async () => {
+      try {
+        const ids = [...document.querySelectorAll(".cand-check:checked")].map((el) => el.value);
+        if (!ids.length) { showError("Select at least one researcher profile first."); return; }
+        await api("/api/authors/confirm", { method: "POST", body: { authorIds: ids } });
+        toast("Spidering confirmed Tier-1 papers...");
+        const res = await api("/api/expand/tier1", { method: "POST", body: {} });
+        applyState(res);
+        switchTab("papers");
+        toast(`Admitted ${res.stats.tier1Added} works (${res.stats.excludedHomonyms} homonyms excluded).`);
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnExpandTier2").onclick = async () => {
+      try {
+        toast("Expanding Tier-2 lab co-authors...");
+        const res = await api("/api/expand/tier2", { method: "POST", body: { topK: 5 } });
+        applyState(res);
+        toast(`Added ${res.stats.tier2Added} lab network works.`);
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnScreen").onclick = async () => {
+      try {
+        toast("Screening DOIs against pubbug.org...");
+        const res = await api("/api/screen", { method: "POST" });
+        applyState(res);
+        toast(`Clearinghouse: ${res.clearinghouse.matchedCount}/${res.clearinghouse.screenedCount} matched.`);
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnFetchPdfs").onclick = async () => {
+      try {
+        toast("Downloading open-access PDFs locally...");
+        const res = await api("/api/fetch-pdfs", { method: "POST", body: { limit: 15 } });
+        applyState(res);
+        toast(`Downloaded ${res.fetched.length} PDF(s).`);
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnScanSelected").onclick = async () => {
+      const id = document.getElementById("selectInspectPaper").value;
+      if (!id) return;
+      try {
+        toast("Running local PubBug scan...");
+        const res = await api("/api/scan", { method: "POST", body: { paperId: id } });
+        applyState(res);
+        toast(`Scan finished: ${res.findingsCount} deterministic flag(s).`);
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnAiPrompt").onclick = async () => {
+      const id = document.getElementById("selectInspectPaper").value;
+      if (!id) return;
+      try {
+        const res = await api("/api/paper/ai-prompt", { method: "POST", body: { paperId: id } });
+        await navigator.clipboard.writeText(res.prompt).catch(() => {});
+        toast("Copied AI verification prompt to clipboard.");
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnHandoff").onclick = async () => {
+      const id = document.getElementById("selectInspectPaper").value;
+      if (!id) return;
+      try {
+        const res = await api("/api/paper/handoff", { method: "POST", body: { paperId: id } });
+        const box = document.getElementById("handoffBox");
+        if (res.ready) {
+          box.innerHTML = `<div class="banner">Ready for PubBug review: <a href="${esc(res.contributeUrl)}" target="_blank" rel="noreferrer"><strong>Open Pre-Filled PubBug Contribute Draft ↗</strong></a></div>`;
+        } else {
+          box.innerHTML = `<div class="banner warn"><strong>Handoff gated:</strong><ul class="checklist">${res.blockers.map((b) => `<li>${esc(b)}</li>`).join("")}</ul></div>`;
+        }
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnExportBundle").onclick = async () => {
+      try {
+        const res = await api("/api/export/bundle", { method: "POST" });
+        toast(`Exported ${res.written.length} files to ${res.outputDir}`);
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnToggleReportMode").onclick = () => {
+      state.reportMode = state.reportMode === "brief" ? "report" : "brief";
+      loadBriefPreview();
+    };
+
+    document.getElementById("filterTier").onchange = renderPapers;
+    document.getElementById("filterStatus").onchange = renderPapers;
+    document.getElementById("selectInspectPaper").onchange = (e) => {
+      state.selectedPaperId = e.target.value;
+      renderFindingsTab();
+    };
+    document.getElementById("btnRefreshHub").onclick = loadHub;
+
+    // Initial boot
+    (async () => {
+      await loadHub();
+      const s = await api("/api/state");
+      if (s.manifest) applyState(s);
+    })();
+  </script>
+</body>
+</html>

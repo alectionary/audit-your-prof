@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { computeCohortAnalytics } from "../src/analytics.mjs";
+import { DEFAULT_PORT } from "../src/constants.mjs";
+import { exportQueueBundle, generateSpiderReportMarkdown, generateStudentLabBriefMarkdown } from "../src/exporters.mjs";
+import { getDefaultWorkspaceDir } from "../src/hub.mjs";
+import { loadManifest } from "../src/manifest.mjs";
+import {
+  confirmSeedAuthors,
+  expandTier1,
+  expandTier2,
+  fetchOpenAccessPdfs,
+  initFromAuthorSeed,
+  initFromPaperSeed,
+  runClearinghouseScreen,
+  scanPaperWithPubBug,
+} from "../src/orchestrator.mjs";
+import { buildPubBugHandoffForPaper } from "../src/pubbug-handoff.mjs";
+import { startUiServer } from "../src/server.mjs";
+
+const USAGE = [
+  "audit-your-prof — Local-first due diligence on a professor's or lab's published papers (powered by PubBug)",
+  "",
+  "Usage:",
+  "  audit-your-prof lookup --name <name> [--affiliation <uni>] [--orcid <id>] [--dir <dir>] [--json]",
+  "  audit-your-prof seed <doi|url> [--dir <dir>] [--json]",
+  "  audit-your-prof confirm <author-id...> [--dir <dir>] [--json]",
+  "  audit-your-prof expand [--dir <dir>] [--tier2] [--top-coauthors <5>] [--max-works <100>] [--json]",
+  "  audit-your-prof screen [--dir <dir>] [--json]",
+  "  audit-your-prof fetch [--dir <dir>] [--limit <15>] [--json]",
+  "  audit-your-prof scan <doi|paper-id> [--dir <dir>] [--pubbug <path>] [--json]",
+  "  audit-your-prof status [--dir <dir>] [--json]",
+  "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report] [--out <path>]",
+  "  audit-your-prof handoff <doi|paper-id> [--dir <dir>] [--json]",
+  "  audit-your-prof app [--port <4322>] [--workspace <dir>] [--open]",
+  "  audit-your-prof ui [--dir <dir>] [--port <4322>] [--open]",
+].join("\n");
+
+const VALUE_FLAGS = new Set([
+  "--name", "--affiliation", "--orcid", "--dir", "--port", "--workspace",
+  "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--out",
+]);
+
+function getFlag(argv, name) {
+  const idx = argv.indexOf(name);
+  if (idx < 0 || idx + 1 >= argv.length) return undefined;
+  return argv[idx + 1];
+}
+
+function getPositional(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    const tok = argv[i];
+    if (VALUE_FLAGS.has(tok)) {
+      i++;
+      continue;
+    }
+    if (tok.startsWith("--")) continue;
+    out.push(tok);
+  }
+  return out;
+}
+
+function openBrowser(url) {
+  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+}
+
+export async function runCli(argv, { sourcesFactory = null, pubbugAdapter = null } = {}) {
+  const [cmd, ...rest] = argv;
+  if (!cmd || cmd === "--help" || cmd === "-h") {
+    console.log(USAGE);
+    return 0;
+  }
+
+  const pos = getPositional(rest);
+  const jsonMode = rest.includes("--json");
+  const dir = resolve(getFlag(rest, "--dir") || process.cwd());
+  const sources = sourcesFactory ? sourcesFactory(dir) : undefined;
+
+  if (cmd === "lookup") {
+    const name = getFlag(rest, "--name") || pos[0] || "";
+    const affiliation = getFlag(rest, "--affiliation") || "";
+    const orcid = getFlag(rest, "--orcid") || "";
+    const res = await initFromAuthorSeed(dir, { name, affiliation, orcid }, { sources });
+    if (jsonMode) {
+      console.log(JSON.stringify(res.manifest, null, 2));
+    } else {
+      console.log(`Initialized ${res.manifest.title} in ${dir}`);
+      console.log(`Found ${res.manifest.candidateAuthors.length} candidate profile(s):`);
+      for (const c of res.manifest.candidateAuthors.slice(0, 5)) {
+        console.log(`  - [${c.id}] ${c.name} (${c.affiliations.slice(0, 2).join("; ") || "no affiliation"}) · ${c.worksCount} works · score=${c.score}`);
+      }
+      console.log(`\nNext: audit-your-prof confirm <author-id> --dir "${dir}"`);
+    }
+    return 0;
+  }
+
+  if (cmd === "seed") {
+    const input = pos[0] || "";
+    if (!input) {
+      console.error("Provide a paper DOI or URL.");
+      return 2;
+    }
+    const res = await initFromPaperSeed(dir, input, { sources });
+    if (jsonMode) {
+      console.log(JSON.stringify(res.manifest, null, 2));
+    } else {
+      console.log(`Seeded "${res.manifest.seed.title}" (${res.manifest.seed.doi}) in ${dir}`);
+      console.log(`Confirmed ${res.manifest.confirmedAuthors.length}/${res.manifest.candidateAuthors.length} seed author(s).`);
+    }
+    return 0;
+  }
+
+  if (cmd === "confirm") {
+    if (pos.length === 0) {
+      console.error("Provide one or more candidate author IDs to confirm.");
+      return 2;
+    }
+    const manifest = await confirmSeedAuthors(dir, pos);
+    if (jsonMode) console.log(JSON.stringify(manifest.confirmedAuthors, null, 2));
+    else console.log(`Confirmed ${manifest.confirmedAuthors.length} author(s). Next: audit-your-prof expand --dir "${dir}"`);
+    return 0;
+  }
+
+  if (cmd === "expand") {
+    const maxWorks = Number(getFlag(rest, "--max-works") || 100);
+    const t1 = await expandTier1(dir, { sources, maxWorks });
+    let t2 = null;
+    if (rest.includes("--tier2")) {
+      const topK = Number(getFlag(rest, "--top-coauthors") || 5);
+      t2 = await expandTier2(dir, { sources, topK });
+    }
+    if (jsonMode) {
+      console.log(JSON.stringify({ tier1: t1.stats, tier2: t2?.stats || null }, null, 2));
+    } else {
+      console.log(`Tier 1: +${t1.stats.tier1Added} works (${t1.stats.excludedHomonyms} homonyms excluded, ${t1.stats.needsVerification} need p.1 check, ${t1.stats.recurringCoauthors} recurring co-authors).`);
+      if (t2) {
+        console.log(`Tier 2: +${t2.stats.tier2Added} lab co-author works (${t2.stats.excludedHomonyms} homonyms excluded).`);
+      }
+    }
+    return 0;
+  }
+
+  if (cmd === "screen") {
+    const out = await runClearinghouseScreen(dir, { sources });
+    if (jsonMode) console.log(JSON.stringify(out.clearinghouse, null, 2));
+    else console.log(`PubBug clearinghouse: ${out.clearinghouse.matchedCount}/${out.clearinghouse.screenedCount} matched (${out.clearinghouse.status}).`);
+    return 0;
+  }
+
+  if (cmd === "fetch") {
+    const limit = Number(getFlag(rest, "--limit") || 15);
+    const out = await fetchOpenAccessPdfs(dir, { limit, sources });
+    if (jsonMode) console.log(JSON.stringify({ fetched: out.fetched, errors: out.errors }, null, 2));
+    else console.log(`Downloaded ${out.fetched.length} OA PDF(s) (${out.errors.length} failed/paywalled).`);
+    return 0;
+  }
+
+  if (cmd === "scan") {
+    const target = pos[0];
+    if (!target) {
+      console.error("Provide a paper DOI or ID to scan.");
+      return 2;
+    }
+    const pubbugBin = getFlag(rest, "--pubbug") || "auto";
+    const out = await scanPaperWithPubBug(dir, target, { adapter: pubbugAdapter, pubbugBin });
+    if (jsonMode) console.log(JSON.stringify(out, null, 2));
+    else console.log(`Scanned "${out.paper.title}": ${out.findingsCount} deterministic flag(s).`);
+    return 0;
+  }
+
+  if (cmd === "status") {
+    const { manifest } = await loadManifest(dir);
+    const analytics = computeCohortAnalytics(manifest);
+    if (jsonMode) {
+      console.log(JSON.stringify({ manifest, analytics }, null, 2));
+    } else {
+      console.log(`${manifest.title} [${manifest.mode}]`);
+      console.log(
+        `Works: ${analytics.overall.totalWorks} (T1: ${analytics.seedAndTier1.totalWorks}, T2: ${analytics.tier2.totalWorks}) | OA: ${analytics.overall.oaCount} | Audited: ${analytics.overall.auditedCount} | Verified discrepancies: ${analytics.overall.verifiedDiscrepancyPapers} | Homonyms excluded: ${analytics.excludedHomonymsCount}`,
+      );
+    }
+    return 0;
+  }
+
+  if (cmd === "export") {
+    const { manifest } = await loadManifest(dir);
+    const format = getFlag(rest, "--format") || "bundle";
+    const outPath = getFlag(rest, "--out");
+    if (format === "brief") {
+      const md = generateStudentLabBriefMarkdown(manifest);
+      if (outPath) await writeFile(resolve(outPath), md, "utf8");
+      else process.stdout.write(md);
+    } else if (format === "report") {
+      const md = generateSpiderReportMarkdown(manifest);
+      if (outPath) await writeFile(resolve(outPath), md, "utf8");
+      else process.stdout.write(md);
+    } else {
+      const res = await exportQueueBundle(manifest, outPath || resolve(dir, "exports"));
+      console.log(`Exported ${res.written.length} file(s) to ${res.outputDir}`);
+    }
+    return 0;
+  }
+
+  if (cmd === "handoff") {
+    const target = pos[0];
+    const { manifest } = await loadManifest(dir);
+    const paper = (manifest.works || []).find((w) => w.id === target || w.doi === String(target || "").toLowerCase());
+    if (!paper) {
+      console.error(`Paper not found: ${target}`);
+      return 2;
+    }
+    const res = buildPubBugHandoffForPaper(paper);
+    if (jsonMode) console.log(JSON.stringify(res, null, 2));
+    else if (res.ready) console.log(`PubBug Contribute Draft URL:\n${res.contributeUrl}`);
+    else {
+      console.error("Handoff blocked:\n- " + res.blockers.join("\n- "));
+      return 2;
+    }
+    return 0;
+  }
+
+  if (cmd === "app" || cmd === "ui") {
+    const port = Number(getFlag(rest, "--port") || DEFAULT_PORT);
+    const workspaceDir = resolve(getFlag(rest, "--workspace") || getDefaultWorkspaceDir());
+    const initialDir = cmd === "ui" ? dir : null;
+    const srv = await startUiServer({ initialDir, workspaceDir, port, sourcesFactory, pubbugAdapter });
+    console.log(`Audit Your Prof running locally at ${srv.url}`);
+    if (rest.includes("--open")) openBrowser(srv.url);
+    await new Promise(() => {});
+  }
+
+  console.error(`Unknown command "${cmd}". Run with --help for usage.`);
+  return 2;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  runCli(process.argv.slice(2))
+    .then((code) => process.exit(code))
+    .catch((err) => {
+      console.error(String(err?.message || err));
+      process.exit(1);
+    });
+}

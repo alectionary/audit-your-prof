@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-28T15:00:00.000Z",
+  "updatedAt": "2026-12-28T15:00:00.000Z",
+  "title": "Dr. Elena Vance · Meridian State University (Fictional Demo Lab)",
+  "mode": "author",
+  "query": {
+    "name": "Elena Vance",
+    "affiliation": "Meridian State University",
+    "orcid": "0000-0002-0000-0001"
+  },
+  "seed": null,
+  "candidateAuthors": [
+    {
+      "id": "A9000000001",
+      "name": "Elena Vance",
+      "orcid": "0000-0002-0000-0001",
+      "openalexIds": ["A9000000001"],
+      "institutionIds": ["I9000000001"],
+      "affiliations": ["Department of Educational Data Science, Meridian State University"],
+      "worksCount": 4,
+      "score": 170,
+      "reasons": ["Exact ORCID match", "Exact institution ID / ROR match", "Exact name match"],
+      "warnings": [],
+      "confirmed": true,
+      "role": "seed_author"
+    },
+    {
+      "id": "A9000000099",
+      "name": "Elena Vance",
+      "orcid": "0000-0003-0000-9999",
+      "openalexIds": ["A9000000099"],
+      "institutionIds": ["I9000000099"],
+      "affiliations": ["Department of Marine Botany, Northcoast Polytechnic"],
+      "worksCount": 19,
+      "score": 20,
+      "reasons": ["Exact name match"],
+      "warnings": ["Profile A9000000099 affiliations (Department of Marine Botany, Northcoast Polytechnic) do not match expected institution(s)."],
+      "confirmed": false,
+      "role": "seed_author"
+    }
+  ],
+  "confirmedAuthors": [
+    {
+      "id": "A9000000001",
+      "name": "Elena Vance",
+      "orcid": "0000-0002-0000-0001",
+      "openalexIds": ["A9000000001"],
+      "institutionIds": ["I9000000001"],
+      "affiliations": ["Department of Educational Data Science, Meridian State University"],
+      "confirmed": true
+    }
+  ],
+  "recurringCoauthors": [
+    {
+      "id": "A9000000002",
+      "openalexId": "A9000000002",
+      "name": "Marcus Chen",
+      "orcid": "0000-0002-0000-0002",
+      "sharedWorksCount": 3,
+      "sharedDois": ["10.99999/demo.2025.001", "10.99999/demo.2024.014", "10.99999/demo.2023.088"],
+      "affiliations": ["Department of Educational Data Science, Meridian State University"],
+      "institutionIds": ["I9000000001"],
+      "sameInstitutionAsSeed": true,
+      "publisherPrefixes": ["10.99999"]
+    }
+  ],
+  "works": [
+    {
+      "id": "10.99999/demo.2025.001",
+      "doi": "10.99999/demo.2025.001",
+      "doiPrefix": "10.99999",
+      "aliasDois": [],
+      "openalexId": "W9000000001",
+      "tier": "tier1",
+      "title": "Predictive Early-Warning Models for First-Year Retention: A Multi-Cohort Study (Demo Paper)",
+      "year": 2025,
+      "venue": "Journal of Demo Learning Analytics",
+      "publisher": "Meridian Open Press",
+      "isOa": true,
+      "oaPdfUrl": "",
+      "landingPageUrl": "https://audityourprof.org/#demo",
+      "citedByCount": 14,
+      "isRetracted": false,
+      "hasCorrection": false,
+      "retractionNote": "",
+      "matchedAuthors": ["Elena Vance"],
+      "identitySignals": ["verified_orcid:0000-0002-0000-0001", "institution_id:I9000000001"],
+      "disambiguationReason": "verified_orcid:0000-0002-0000-0001",
+      "clearinghouseMatch": null,
+      "localPdfPath": "",
+      "pdfSha256": "",
+      "pageCount": 12,
+      "isQuantitative": true,
+      "reviewStatus": "verified_discrepancy",
+      "reviewNote": "Demo walkthrough: verified Table 2 (p. 7) where reported Accuracy (97.0%) exceeds both Sensitivity (75.0%) and Specificity (82.0%), and t(48) = 1.12 is printed with p = .012 (two-tailed exact p = .268).",
+      "scanSummary": { "scannedAt": "2026-12-28T15:00:00.000Z", "totalFlags": 2, "exitCode": 1 },
+      "findings": [
+        {
+          "id": "demo-stat-1",
+          "detector": "statcheck",
+          "severity": "HIGH",
+          "label": "Two-tailed p-value mismatch for t(48) = 1.12",
+          "reported": "p = .012",
+          "computed": "p = .268",
+          "excerpt": "Students in the mentoring cohort outperformed controls, t(48) = 1.12, p = .012.",
+          "explanation": "Recomputing two-tailed p for t(48) = 1.12 yields p = 0.2683, crossing the 0.05 threshold relative to printed p = .012.",
+          "page": 6,
+          "verified": true,
+          "studentGuide": {
+            "plainTitle": "Test statistic and p-value mismatch",
+            "whatItMeans": "Recomputing the p-value from the printed test statistic and degrees of freedom gives a different number than the p-value printed in the paper.",
+            "checkBeforeConcluding": [
+              "Check whether the paper states a one-tailed test (halving the two-tailed p-value).",
+              "Check whether a multiple-testing correction was applied.",
+              "Inspect the original PDF page visually to rule out an OCR misread."
+            ]
+          }
+        },
+        {
+          "id": "demo-ml-1",
+          "detector": "ml_metrics",
+          "severity": "CRITICAL",
+          "label": "ML accuracy outside [Sensitivity, Specificity]",
+          "reported": "Accuracy = 97.0%",
+          "computed": "[75.0%, 82.0%]",
+          "excerpt": "Random Forest | Acc: 97.0% | Sens: 75.0% | Spec: 82.0%",
+          "explanation": "On any single binary dataset, overall accuracy is a weighted average of sensitivity and specificity and cannot exceed max(75.0%, 82.0%) = 82.0%.",
+          "page": 7,
+          "verified": true,
+          "studentGuide": {
+            "plainTitle": "Impossible classification metric relationship",
+            "whatItMeans": "Binary accuracy must lie between sensitivity and specificity on any single test set.",
+            "checkBeforeConcluding": [
+              "Confirm the row is from a single test set rather than averaged across folds.",
+              "Verify table alignment visually on the original PDF."
+            ]
+          }
+        }
+      ],
+      "preflight": { "verdict": "PASS" },
+      "publishedUrl": ""
+    },
+    {
+      "id": "10.99999/demo.2024.014",
+      "doi": "10.99999/demo.2024.014",
+      "doiPrefix": "10.99999",
+      "aliasDois": [],
+      "openalexId": "W9000000002",
+      "tier": "tier1",
+      "title": "Open-Syllabus Survey Design for Undergraduate Quantitative Methods (Demo Paper)",
+      "year": 2024,
+      "venue": "Journal of Demo Learning Analytics",
+      "publisher": "Meridian Open Press",
+      "isOa": true,
+      "oaPdfUrl": "",
+      "landingPageUrl": "https://audityourprof.org/#demo",
+      "citedByCount": 9,
+      "isRetracted": false,
+      "hasCorrection": false,
+      "retractionNote": "",
+      "matchedAuthors": ["Elena Vance"],
+      "identitySignals": ["verified_orcid:0000-0002-0000-0001"],
+      "disambiguationReason": "verified_orcid:0000-0002-0000-0001",
+      "clearinghouseMatch": null,
+      "localPdfPath": "",
+      "pdfSha256": "",
+      "pageCount": 9,
+      "isQuantitative": true,
+      "reviewStatus": "clean",
+      "reviewNote": "All reported F-tests, percentages, and sample counts matched on manual check.",
+      "scanSummary": { "scannedAt": "2026-12-28T15:00:00.000Z", "totalFlags": 0, "exitCode": 0 },
+      "findings": [],
+      "preflight": null,
+      "publishedUrl": ""
+    },
+    {
+      "id": "10.99999/demo.2023.088",
+      "doi": "10.99999/demo.2023.088",
+      "doiPrefix": "10.99999",
+      "aliasDois": [],
+      "openalexId": "W9000000003",
+      "tier": "tier2",
+      "title": "Automated Essay Feedback Benchmarks Across Four Introductory Courses (Demo Lab Co-Author Paper)",
+      "year": 2023,
+      "venue": "Proceedings of Demo EdTech",
+      "publisher": "Meridian Open Press",
+      "isOa": true,
+      "oaPdfUrl": "",
+      "landingPageUrl": "https://audityourprof.org/#demo",
+      "citedByCount": 6,
+      "isRetracted": false,
+      "hasCorrection": true,
+      "retractionNote": "CrossRef metadata records a 2024 erratum correcting Table 1 sample sizes.",
+      "matchedAuthors": ["Marcus Chen"],
+      "identitySignals": ["institution_id:I9000000001"],
+      "disambiguationReason": "institution_id:I9000000001",
+      "clearinghouseMatch": null,
+      "localPdfPath": "",
+      "pdfSha256": "",
+      "pageCount": 8,
+      "isQuantitative": true,
+      "reviewStatus": "clean",
+      "reviewNote": "Erratum resolved Table 1 counts; no remaining mismatches.",
+      "scanSummary": { "scannedAt": "2026-12-28T15:00:00.000Z", "totalFlags": 0, "exitCode": 0 },
+      "findings": [],
+      "preflight": null,
+      "publishedUrl": ""
+    }
+  ],
+  "excludedHomonyms": [
+    {
+      "doi": "10.88888/botany.2024.402",
+      "openalexId": "W9000000099",
+      "title": "Kelp Canopy Biomass Along Temperate Rocky Shores",
+      "year": 2024,
+      "authorName": "Elena Vance",
+      "reason": "Affiliation mismatch (\"Department of Marine Botany, Northcoast Polytechnic\") with no verified ORCID or co-author overlap — excluded as homonym."
+    }
+  ],
+  "clearinghouse": {
+    "status": "ok",
+    "screenedCount": 3,
+    "matchedCount": 0,
+    "checkedAt": "2026-12-28T15:00:00.000Z",
+    "disclaimer": "Absence of a clearinghouse record is NOT a clean bill of health."
+  },
+  "notes": "Completely fictional sample lab for offline walkthroughs and UI testing."
+}
