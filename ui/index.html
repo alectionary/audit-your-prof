@@ -150,6 +150,9 @@
           <label for="inPubBugKey">PubBug Agent API Key (<code>pb_ag_...</code>, optional)</label>
           <input id="inPubBugKey" type="password" placeholder="Leave blank for keyless handoff links, or paste pb_ag_..." />
           <div id="keyStatusText" class="muted" style="margin-top:4px;font-size:12px;"></div>
+          <label for="inOpenAlexKey" style="margin-top:10px;">OpenAlex API Key (optional free tier: $1/day OA PDF recovery)</label>
+          <input id="inOpenAlexKey" type="password" placeholder="Leave blank or paste OPENALEX_API_KEY to recover gated OA PDFs" />
+          <div id="oaKeyStatusText" class="muted" style="margin-top:4px;font-size:12px;"></div>
         </div>
         <div style="display:flex;flex-direction:column;justify-content:center;">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;color:var(--text);">
@@ -160,7 +163,7 @@
         </div>
       </div>
       <div class="row" style="margin-top:12px;">
-        <button class="btn primary sm" id="btnSaveSettings">Save PubBug Settings</button>
+        <button class="btn primary sm" id="btnSaveSettings">Save Settings</button>
       </div>
     </div>
 
@@ -228,6 +231,18 @@
     <!-- TAB 3: PAPERS & LAB NETWORK -->
     <section id="tab-papers" class="hidden">
       <div class="kpi-grid" id="papersKpis"></div>
+      <div class="card" id="cohortBreakdownCard">
+        <div class="grid-2">
+          <div>
+            <h3 style="margin-top:0;">Target Author(s) vs. Co-author Ring Split</h3>
+            <div id="authorshipSplitTable" style="overflow-x:auto;"></div>
+          </div>
+          <div>
+            <h3 style="margin-top:0;">DOI Coverage Waterfall</h3>
+            <div id="coverageWaterfallTable" style="overflow-x:auto;"></div>
+          </div>
+        </div>
+      </div>
       <div class="card">
         <div class="row">
           <h2 style="margin:0;">Disambiguated Papers &amp; Lab Network</h2>
@@ -299,6 +314,7 @@
           <span class="spacer"></span>
           <button class="btn sm ok" id="btnSubmitAllPubBug">Submit All Verified to PubBug</button>
           <button class="btn sm" id="btnExportBundle">Export All Files to Disk</button>
+          <a class="btn sm" href="/api/export/html" target="_blank" rel="noreferrer">Open HTML Summary Table ↗</a>
           <button class="btn sm primary" id="btnToggleReportMode">Switch Brief / Full Spider Report</button>
         </div>
         <div id="batchSubmitStatus" style="margin-top:12px;"></div>
@@ -370,6 +386,9 @@
         document.getElementById("keyStatusText").textContent = s.hasPubBugApiKey
           ? `Configured (${s.keySource}): ${s.maskedPubBugApiKey}`
           : "No agent API key set (will use official PubBug preflight + 1-click Contribute handoff).";
+        document.getElementById("oaKeyStatusText").textContent = s.hasOpenAlexApiKey
+          ? `Configured (${s.openAlexKeySource}): ${s.maskedOpenAlexApiKey}`
+          : "No OpenAlex API key set (free key at openalex.org unlocks $1/day full-text OA PDF recovery).";
         const pill = document.getElementById("pubbugModePill");
         pill.textContent = s.autoSubmitToPubBug
           ? (s.hasPubBugApiKey ? "PubBug Auto-Publish: ON" : "PubBug Auto-Handoff: ON")
@@ -390,10 +409,13 @@
         const body = { autoSubmitToPubBug: document.getElementById("chkAutoSubmit").checked };
         const keyVal = document.getElementById("inPubBugKey").value.trim();
         if (keyVal) body.pubbugApiKey = keyVal;
+        const oaKeyVal = document.getElementById("inOpenAlexKey").value.trim();
+        if (oaKeyVal) body.openalexApiKey = oaKeyVal;
         await api("/api/settings", { method: "POST", body });
         document.getElementById("inPubBugKey").value = "";
+        document.getElementById("inOpenAlexKey").value = "";
         await loadSettingsUi();
-        toast("Saved PubBug submission settings.");
+        toast("Saved PubBug & OpenAlex settings.");
       } catch (e) { showError(e.message); }
     };
 
@@ -478,6 +500,41 @@
         [a.overall.retractedCount + a.overall.correctionCount, "Retractions / Corrections"],
         [a.excludedHomonymsCount, "Homonyms Excluded"],
       ].map(([n, l]) => `<div class="kpi"><div class="num">${n}</div><div class="lbl">${l}</div></div>`).join("");
+
+      const fmtPct = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)}%`);
+      const fmtRate = (v) => (v === null || v === undefined ? "—" : v.toFixed(2));
+      document.getElementById("authorshipSplitTable").innerHTML = `
+        <table>
+          <thead><tr><th>Cohort Slice</th><th>DOIs</th><th>Audited</th><th>Verified Rate</th><th>/100 pp.</th><th>Decision</th></tr></thead>
+          <tbody>
+            ${[a.seedAndTier1, a.tier2, a.overall].map((r) => `
+              <tr>
+                <td><strong>${esc(r.label)}</strong></td>
+                <td>${r.totalWorks}</td>
+                <td>${r.auditedCount}</td>
+                <td>${fmtPct(r.discrepancyRatePct)} (${r.verifiedDiscrepancyPapers})</td>
+                <td>${fmtRate(r.findingsPer100Pages)}</td>
+                <td>${r.severityBreakdown?.decisionErrorPapers ?? 0}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+      const wf = a.coverageWaterfall;
+      document.getElementById("coverageWaterfallTable").innerHTML = wf ? `
+        <table>
+          <thead><tr><th>Category (${wf.totalAdmitted} DOIs · ${fmtPct(wf.articleAuditedPct)} of ${wf.actualArticlesTotal} articles audited)</th><th>DOIs</th><th>%</th></tr></thead>
+          <tbody>
+            ${wf.rows.filter((r) => r.count > 0 || r.key === "audited").map((r) => `
+              <tr>
+                <td>${esc(r.label)}</td>
+                <td><strong>${r.count}</strong></td>
+                <td>${fmtPct(r.pctOfTotal)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      ` : "";
 
       const tierFilter = document.getElementById("filterTier").value;
       const statusFilter = document.getElementById("filterStatus").value;

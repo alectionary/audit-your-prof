@@ -6,7 +6,7 @@ description: >-
   Disambiguates OpenAlex/CrossRef/ORCID/ROR identities, expands Tier-1 author
   works and optional Tier-2 lab co-authors, screens DOIs against the live
   PubBug clearinghouse, runs local deterministic scans, and exports a neutral
-  Due-Diligence Brief and Spider Report.
+  Due-Diligence Brief, Spider Report, and compact HTML summary table.
 ---
 
 # Audit Your Prof Skill
@@ -22,10 +22,15 @@ description: >-
 3. **Spider Tier-1 (and Optional Tier-2 Lab Network):**
    - `node bin/audit-your-prof.mjs expand --dir <outDir>` (add `--tier2 --top-coauthors 5` to expand frequent lab collaborators).
    - Never admit unaffiliated works without checking PDF page 1; log confirmed non-matches as excluded homonyms.
-4. **Screen Clearinghouse & Scan Locally:**
+4. **Screen Clearinghouse, Retrieve OA PDFs (incl. OpenAlex Content API), & Scan Locally:**
    - `node bin/audit-your-prof.mjs screen --dir <outDir>`
    - `node bin/audit-your-prof.mjs fetch --limit 15 --dir <outDir>`
-   - `node bin/audit-your-prof.mjs scan <doi> --dir <outDir>`
-5. **Export Neutral Brief & Optional Preflight-Gated Handoff:**
-   - `node bin/audit-your-prof.mjs export --format bundle --dir <outDir>`
-   - Only use `handoff <doi>` after visually confirming discrepancies on the original PDF and passing anti-FP preflight.
+     - When `OPENALEX_API_KEY` (free tier: `$1/day` at `$0.01/PDF`) is set in the environment or local settings (`~/.audit-your-prof/settings.json`), `fetch` automatically falls back from primary OA links → Europe PMC → OpenAlex Content API (`content.openalex.org/works/<W...>.pdf`) to recover publisher-gated OA PDFs without bypassing paywalls or bot gates. Never print or commit API keys.
+   - `node bin/audit-your-prof.mjs scan --all --dir <outDir>` (or `scan <doi>`)
+5. **Present Summary & Cross-Cohort Comparisons Clearly:**
+   - **Always split Tier 1 vs. Tier 2:** Separate works where the target researcher(s) ARE actual authors (`Seed + Tier 1`) from co-author ring works where they are NOT authors (`Tier 2`) so collaborator findings are never conflated with the target professor's own error rate.
+   - **Always include the DOI Coverage Waterfall:** When the audited count is smaller than total discovered DOIs, show the exact accounting (books/chapters, non-article metadata stubs like PsycTESTS/PsycEXTRA, closed paywalled articles, OA-marked blocked/unreachable, OA pending, downloaded unscanned, and audited + `% of actual articles`).
+   - **Prefer compact HTML `<table>` views for screenshots:** Wide Markdown tables collapse into stacked cards in chat UIs. Export `COHORT-SUMMARY.html` (`export --format html` or `export --format bundle`), or render a compact single-viewport inline HTML `<table>` when presenting multi-column cohort or waterfall summaries in chat.
+6. **Export Neutral Brief & Optional Preflight-Gated Handoff:**
+   - `node bin/audit-your-prof.mjs export --format bundle --dir <outDir>` (writes `SPIDER-REPORT.md`, `LAB-BRIEF.md`, `COHORT-SUMMARY.html`, and Tier-1/Tier-2 CSVs/DOI lists).
+   - Only use `handoff <doi>` or `submit-pubbug` after visually confirming discrepancies on the original rendered PDF page and passing live `preflight_anti_fp` with 0 blockers.

@@ -3,13 +3,25 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { delimiter, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { assertSafePublicUrl, normalizeDoi, sha256Buffer } from "../rate-limit.mjs";
+import { assertSafePublicUrl, normalizeDoi, sha256Buffer, shortOpenAlexId } from "../rate-limit.mjs";
 
 const execFileAsync = promisify(execFile);
 const PDF_MAGIC = Buffer.from("%PDF-", "ascii");
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_PDF_BYTES = 40 * 1024 * 1024;
 const EUROPE_PMC_SEARCH = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
+const OPENALEX_API_WORKS = "https://api.openalex.org/works";
+const OPENALEX_CONTENT_WORKS = "https://content.openalex.org/works";
+
+function stripApiKeyFromUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    u.searchParams.delete("api_key");
+    return u.toString();
+  } catch {
+    return String(rawUrl || "").replace(/([?&])api_key=[^&]+(&?)/gi, "$1").replace(/[?&]$/, "");
+  }
+}
 
 const MAC_PDFKIT_RENDER_SWIFT = `import Foundation
 import PDFKit
@@ -162,12 +174,66 @@ export async function saveUploadedPdfBuffer(buf, { destDir, doi = "", filename =
   };
 }
 
+/**
+ * Resolve an OpenAlex Content API full-text PDF URL using an OpenAlex API key
+ * (free tier provides $1/day at $0.01/PDF). Never exposes api_key in returned display URLs.
+ */
+export async function resolveOpenAlexContentPdfUrl({
+  openalexId = "",
+  doi = "",
+  apiKey = "",
+  httpClient = null,
+} = {}) {
+  const key = String(apiKey || process.env.OPENALEX_API_KEY || process.env.OPENALEXAPIKEY || "").trim();
+  if (!key) return null;
+
+  let workId = shortOpenAlexId(openalexId);
+  if (workId && !/^W\d+$/i.test(workId)) workId = "";
+
+  if (!workId && doi && httpClient) {
+    const norm = normalizeDoi(doi);
+    if (norm) {
+      try {
+        const lookupUrl = new URL(`${OPENALEX_API_WORKS}/${encodeURIComponent(`https://doi.org/${norm}`)}`);
+        lookupUrl.searchParams.set("select", "id,has_content");
+        lookupUrl.searchParams.set("api_key", key);
+        const data = await httpClient.request("openalex", lookupUrl.toString());
+        if (data?.has_content && data.has_content.pdf === false) {
+          return null;
+        }
+        const resolved = shortOpenAlexId(data?.id || "");
+        if (/^W\d+$/i.test(resolved)) workId = resolved;
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  if (!workId) return null;
+  const fetchUrl = new URL(`${OPENALEX_CONTENT_WORKS}/${encodeURIComponent(workId.toUpperCase())}.pdf`);
+  fetchUrl.searchParams.set("api_key", key);
+  return {
+    fetchUrl: fetchUrl.toString(),
+    publicUrl: `${OPENALEX_CONTENT_WORKS}/${encodeURIComponent(workId.toUpperCase())}.pdf`,
+    openalexId: workId.toUpperCase(),
+  };
+}
+
 export async function fetchOpenAccessPdf(
   url,
-  { destDir, doi = "", httpClient, maxBytes = MAX_PDF_BYTES, enableEuropePmcFallback = true } = {},
+  {
+    destDir,
+    doi = "",
+    openalexId = "",
+    openalexApiKey = "",
+    httpClient,
+    maxBytes = MAX_PDF_BYTES,
+    enableEuropePmcFallback = true,
+    enableOpenAlexContentFallback = true,
+  } = {},
 ) {
   await mkdir(destDir, { recursive: true });
-  const baseName = safeDoiFilename(doi || url);
+  const baseName = safeDoiFilename(doi || openalexId || url);
   const outPath = join(destDir, `${baseName}.pdf`);
 
   if (existsSync(outPath)) {
@@ -198,13 +264,13 @@ export async function fetchOpenAccessPdf(
         headers: { Accept: "application/pdf,application/octet-stream;q=0.9,*/*;q=0.5" },
       });
       if (!Buffer.isBuffer(buf) || buf.length === 0) {
-        throw new Error(`Empty response from ${cand.url}`);
+        throw new Error(`Empty response from ${stripApiKeyFromUrl(cand.url)}`);
       }
       if (buf.length > maxBytes) {
         throw new Error(`PDF exceeds max allowed size (${maxBytes} bytes)`);
       }
       if (!isPdfBuffer(buf)) {
-        throw new Error(`URL did not return a PDF file (likely HTML/paywall): ${cand.url}`);
+        throw new Error(`URL did not return a PDF file (likely HTML/paywall): ${stripApiKeyFromUrl(cand.url)}`);
       }
       await writeFile(outPath, buf);
       return {
@@ -220,32 +286,71 @@ export async function fetchOpenAccessPdf(
     }
   }
 
-  // Fallback: query Europe PMC for an open-access PMCID PDF mirror
+  // Fallback 1: query Europe PMC for an open-access PMCID PDF mirror (free, no key required)
   if (enableEuropePmcFallback && doi && httpClient) {
-    const epmcUrl = await resolveEuropePmcPdfUrl(doi, httpClient);
-    if (epmcUrl && epmcUrl !== url) {
-      assertSafePublicUrl(epmcUrl);
-      const buf = await httpClient.request("pdf", epmcUrl, {
-        responseType: "buffer",
-        skipCache: true,
-        headers: { Accept: "application/pdf,application/octet-stream;q=0.9,*/*;q=0.5" },
-      });
-      if (isPdfBuffer(buf) && buf.length <= maxBytes) {
-        await writeFile(outPath, buf);
-        return {
-          path: outPath,
-          bytes: buf.length,
-          sha256: sha256Buffer(buf),
-          cached: false,
-          isPdf: true,
-          source: "europepmc_fallback",
-          resolvedUrl: epmcUrl,
-        };
+    try {
+      const epmcUrl = await resolveEuropePmcPdfUrl(doi, httpClient);
+      if (epmcUrl && epmcUrl !== url) {
+        assertSafePublicUrl(epmcUrl);
+        const buf = await httpClient.request("pdf", epmcUrl, {
+          responseType: "buffer",
+          skipCache: true,
+          headers: { Accept: "application/pdf,application/octet-stream;q=0.9,*/*;q=0.5" },
+        });
+        if (isPdfBuffer(buf) && buf.length <= maxBytes) {
+          await writeFile(outPath, buf);
+          return {
+            path: outPath,
+            bytes: buf.length,
+            sha256: sha256Buffer(buf),
+            cached: false,
+            isPdf: true,
+            source: "europepmc_fallback",
+            resolvedUrl: epmcUrl,
+          };
+        }
       }
+    } catch (err) {
+      lastErr = lastErr || err;
     }
   }
 
-  throw lastErr || new Error(`Could not download OA PDF for ${doi || url}`);
+  // Fallback 2: authenticated OpenAlex Content API (recovers publisher-gated OA PDFs when OPENALEX_API_KEY is set)
+  if (enableOpenAlexContentFallback && (openalexId || doi) && httpClient) {
+    try {
+      const oaResolved = await resolveOpenAlexContentPdfUrl({
+        openalexId,
+        doi,
+        apiKey: openalexApiKey,
+        httpClient,
+      });
+      if (oaResolved?.fetchUrl) {
+        assertSafePublicUrl(oaResolved.fetchUrl);
+        const buf = await httpClient.request("pdf", oaResolved.fetchUrl, {
+          responseType: "buffer",
+          skipCache: true,
+          headers: { Accept: "application/pdf,application/octet-stream;q=0.9,*/*;q=0.5" },
+        });
+        if (isPdfBuffer(buf) && buf.length <= maxBytes) {
+          await writeFile(outPath, buf);
+          return {
+            path: outPath,
+            bytes: buf.length,
+            sha256: sha256Buffer(buf),
+            cached: false,
+            isPdf: true,
+            source: "openalex_content_fallback",
+            resolvedUrl: oaResolved.publicUrl,
+          };
+        }
+      }
+    } catch (err) {
+      const safeMsg = stripApiKeyFromUrl(String(err?.message || err));
+      lastErr = lastErr || new Error(safeMsg);
+    }
+  }
+
+  throw lastErr || new Error(`Could not download OA PDF for ${doi || openalexId || stripApiKeyFromUrl(url)}`);
 }
 
 /**

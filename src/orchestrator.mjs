@@ -30,9 +30,11 @@ import { ZenodoSource } from "./sources/zenodo.mjs";
 export function createSources({ projectDir, fetchImpl, apiKey } = {}) {
   const cacheDir = projectDir ? join(resolve(projectDir), STATE_DIRNAME, "cache") : null;
   const http = new PoliteHttpClient({ cacheDir, fetchImpl });
+  const effectiveOpenAlexKey =
+    apiKey || process.env.OPENALEX_API_KEY || process.env.OPENALEXAPIKEY || "";
   return {
     http,
-    openalex: new OpenAlexSource(http, { apiKey }),
+    openalex: new OpenAlexSource(http, { apiKey: effectiveOpenAlexKey }),
     crossref: new CrossRefSource(http),
     orcid: new OrcidSource(http),
     zenodo: new ZenodoSource(http),
@@ -226,13 +228,26 @@ export async function runClearinghouseScreen(projectDir, { sources, endpoint } =
 
 export async function fetchOpenAccessPdfs(
   projectDir,
-  { limit = DEFAULT_LIMITS.defaultPdfFetchLimit, tiers = ["seed", "tier1", "tier2"], sources } = {},
+  {
+    limit = DEFAULT_LIMITS.defaultPdfFetchLimit,
+    tiers = ["seed", "tier1", "tier2"],
+    sources,
+    openalexApiKey = "",
+    settingsPath,
+  } = {},
 ) {
   const { manifest, root } = await loadManifest(projectDir);
-  const src = sources || createSources({ projectDir });
+  const settings = await loadSettings(settingsPath).catch(() => ({}));
+  const effectiveOpenAlexKey =
+    openalexApiKey ||
+    process.env.OPENALEX_API_KEY ||
+    process.env.OPENALEXAPIKEY ||
+    settings?.openalexApiKey ||
+    "";
+  const src = sources || createSources({ projectDir, apiKey: effectiveOpenAlexKey });
   const pdfDir = join(root, STATE_DIRNAME, "pdfs");
   const candidates = (manifest.works || [])
-    .filter((w) => tiers.includes(w.tier) && !w.localPdfPath && (w.oaPdfUrl || w.doi))
+    .filter((w) => tiers.includes(w.tier) && !w.localPdfPath && (w.oaPdfUrl || w.doi || w.openalexId))
     .slice(0, limit);
 
   const fetched = [];
@@ -242,16 +257,22 @@ export async function fetchOpenAccessPdfs(
       const res = await fetchOpenAccessPdf(w.oaPdfUrl, {
         destDir: pdfDir,
         doi: w.doi || w.id,
+        openalexId: w.openalexId || "",
+        openalexApiKey: effectiveOpenAlexKey,
         httpClient: src.http,
         enableEuropePmcFallback: true,
+        enableOpenAlexContentFallback: true,
       });
       w.localPdfPath = res.path;
       w.pdfSha256 = res.sha256;
+      w.pdfFetchError = "";
       w.isOa = true;
       if (res.resolvedUrl && !w.oaPdfUrl) w.oaPdfUrl = res.resolvedUrl;
       fetched.push({ id: w.id, doi: w.doi, path: res.path, bytes: res.bytes, source: res.source });
     } catch (err) {
-      errors.push({ id: w.id, doi: w.doi, url: w.oaPdfUrl, error: String(err?.message || err) });
+      const msg = String(err?.message || err);
+      w.pdfFetchError = msg;
+      errors.push({ id: w.id, doi: w.doi, url: w.oaPdfUrl, error: msg });
     }
   }
 

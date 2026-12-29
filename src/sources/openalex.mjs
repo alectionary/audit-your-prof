@@ -67,6 +67,7 @@ export function extractOpenAlexWork(raw) {
     isOa: Boolean(raw.open_access?.is_oa || oaPdfUrl),
     oaStatus: raw.open_access?.oa_status || "",
     oaPdfUrl,
+    hasOpenAlexPdf: Boolean(raw.has_content?.pdf),
     landingPageUrl,
     citedByCount: Number(raw.cited_by_count || 0),
     isRetracted,
@@ -106,7 +107,7 @@ export function extractOpenAlexAuthor(raw) {
 }
 
 export class OpenAlexSource {
-  constructor(httpClient, { apiKey = process.env.OPENALEX_API_KEY || "" } = {}) {
+  constructor(httpClient, { apiKey = process.env.OPENALEX_API_KEY || process.env.OPENALEXAPIKEY || "" } = {}) {
     this.http = httpClient;
     this.apiKey = apiKey;
   }

@@ -5,7 +5,12 @@ import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { computeCohortAnalytics } from "../src/analytics.mjs";
 import { DEFAULT_PORT } from "../src/constants.mjs";
-import { exportQueueBundle, generateSpiderReportMarkdown, generateStudentLabBriefMarkdown } from "../src/exporters.mjs";
+import {
+  exportQueueBundle,
+  generateCohortTableHtml,
+  generateSpiderReportMarkdown,
+  generateStudentLabBriefMarkdown,
+} from "../src/exporters.mjs";
 import { getDefaultWorkspaceDir } from "../src/hub.mjs";
 import { loadManifest } from "../src/manifest.mjs";
 import {
@@ -34,12 +39,12 @@ const USAGE = [
   "  audit-your-prof confirm <author-id...> [--dir <dir>] [--json]",
   "  audit-your-prof expand [--dir <dir>] [--tier2] [--top-coauthors <5>] [--max-works <100>] [--json]",
   "  audit-your-prof screen [--dir <dir>] [--json]",
-  "  audit-your-prof fetch [--dir <dir>] [--limit <15>] [--json]",
+  "  audit-your-prof fetch [--dir <dir>] [--limit <15>] [--openalex-key <key>] [--json]",
   "  audit-your-prof attach-pdf <doi|paper-id> <file.pdf> [--dir <dir>] [--json]",
   "  audit-your-prof scan [<doi|paper-id> | --all] [--only-unscanned] [--dir <dir>] [--pubbug <path>] [--json]",
   "  audit-your-prof submit-pubbug [<doi|paper-id> | --all] [--dir <dir>] [--api-key <pb_ag_...>] [--allow-duplicate] [--json]",
   "  audit-your-prof status [--dir <dir>] [--json]",
-  "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report] [--out <path>]",
+  "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report|html] [--out <path>]",
   "  audit-your-prof handoff <doi|paper-id> [--dir <dir>] [--json]",
   "  audit-your-prof app [--port <4322>] [--workspace <dir>] [--open]",
   "  audit-your-prof ui [--dir <dir>] [--port <4322>] [--open]",
@@ -47,7 +52,7 @@ const USAGE = [
 
 const VALUE_FLAGS = new Set([
   "--name", "--affiliation", "--orcid", "--dir", "--port", "--workspace",
-  "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--out", "--api-key",
+  "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--out", "--api-key", "--openalex-key",
 ]);
 
 function getFlag(argv, name) {
@@ -161,7 +166,8 @@ export async function runCli(argv, { sourcesFactory = null, pubbugAdapter = null
 
   if (cmd === "fetch") {
     const limit = Number(getFlag(rest, "--limit") || 15);
-    const out = await fetchOpenAccessPdfs(dir, { limit, sources });
+    const openalexApiKey = getFlag(rest, "--openalex-key") || "";
+    const out = await fetchOpenAccessPdfs(dir, { limit, openalexApiKey, sources });
     if (jsonMode) console.log(JSON.stringify({ fetched: out.fetched, errors: out.errors }, null, 2));
     else console.log(`Downloaded ${out.fetched.length} OA PDF(s) (${out.errors.length} failed/paywalled).`);
     return 0;
@@ -234,9 +240,13 @@ export async function runCli(argv, { sourcesFactory = null, pubbugAdapter = null
     if (jsonMode) {
       console.log(JSON.stringify({ manifest, analytics }, null, 2));
     } else {
+      const wf = analytics.coverageWaterfall;
       console.log(`${manifest.title} [${manifest.mode}]`);
       console.log(
-        `Works: ${analytics.overall.totalWorks} (T1: ${analytics.seedAndTier1.totalWorks}, T2: ${analytics.tier2.totalWorks}) | OA: ${analytics.overall.oaCount} | Audited: ${analytics.overall.auditedCount} | Verified discrepancies: ${analytics.overall.verifiedDiscrepancyPapers} | Homonyms excluded: ${analytics.excludedHomonymsCount}`,
+        `Works: ${analytics.overall.totalWorks} (Target Author T1: ${analytics.seedAndTier1.totalWorks} [${analytics.seedAndTier1.verifiedDiscrepancyPapers}/${analytics.seedAndTier1.auditedCount} verified], Co-author Ring T2: ${analytics.tier2.totalWorks} [${analytics.tier2.verifiedDiscrepancyPapers}/${analytics.tier2.auditedCount} verified]) | Homonyms excluded: ${analytics.excludedHomonymsCount}`,
+      );
+      console.log(
+        `Coverage: ${wf.auditedCount} audited (${wf.articleAuditedPct ?? "—"}% of ${wf.actualArticlesTotal} articles) | ${wf.counts.books_and_chapters} books/chapters | ${wf.counts.non_paper_stubs} stubs | ${wf.counts.paywalled_closed_articles} closed paywalled | ${wf.counts.oa_blocked_or_failed} OA blocked | ${wf.counts.oa_pending_fetch} OA pending`,
       );
     }
     return 0;
@@ -254,6 +264,10 @@ export async function runCli(argv, { sourcesFactory = null, pubbugAdapter = null
       const md = generateSpiderReportMarkdown(manifest);
       if (outPath) await writeFile(resolve(outPath), md, "utf8");
       else process.stdout.write(md);
+    } else if (format === "html") {
+      const html = generateCohortTableHtml(manifest);
+      if (outPath) await writeFile(resolve(outPath), html, "utf8");
+      else process.stdout.write(html);
     } else {
       const res = await exportQueueBundle(manifest, outPath || resolve(dir, "exports"));
       console.log(`Exported ${res.written.length} file(s) to ${res.outputDir}`);

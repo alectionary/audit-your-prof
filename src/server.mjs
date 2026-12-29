@@ -13,7 +13,12 @@ import {
 } from "./ai-runner.mjs";
 import { computeCohortAnalytics } from "./analytics.mjs";
 import { DEFAULT_PORT, STATE_DIRNAME, VALID_REVIEW_STATUSES } from "./constants.mjs";
-import { exportQueueBundle, generateSpiderReportMarkdown, generateStudentLabBriefMarkdown } from "./exporters.mjs";
+import {
+  exportQueueBundle,
+  generateCohortTableHtml,
+  generateSpiderReportMarkdown,
+  generateStudentLabBriefMarkdown,
+} from "./exporters.mjs";
 import {
   cloneDemoIntoWorkspace,
   deleteLocalLab,
@@ -131,11 +136,21 @@ export function createAppHandler({
       if (req.method === "GET" && path === "/api/settings") {
         const settings = await loadSettings(settingsPath);
         const effectiveKey = process.env.PUBBUG_API_KEY || settings?.pubbugApiKey || "";
+        const effectiveOaKey =
+          process.env.OPENALEX_API_KEY || process.env.OPENALEXAPIKEY || settings?.openalexApiKey || "";
         sendJson(res, 200, {
           hasPubBugApiKey: Boolean(effectiveKey),
           maskedPubBugApiKey: maskKey(effectiveKey),
           autoSubmitToPubBug: Boolean(settings?.autoSubmitToPubBug),
           keySource: process.env.PUBBUG_API_KEY ? "env" : settings?.pubbugApiKey ? "settings" : "none",
+          hasOpenAlexApiKey: Boolean(effectiveOaKey),
+          maskedOpenAlexApiKey: maskKey(effectiveOaKey),
+          openAlexKeySource:
+            process.env.OPENALEX_API_KEY || process.env.OPENALEXAPIKEY
+              ? "env"
+              : settings?.openalexApiKey
+                ? "settings"
+                : "none",
         });
         return;
       }
@@ -149,13 +164,20 @@ export function createAppHandler({
         if (typeof body.pubbugApiKey === "string") {
           patch.pubbugApiKey = body.pubbugApiKey.trim();
         }
+        if (typeof body.openalexApiKey === "string") {
+          patch.openalexApiKey = body.openalexApiKey.trim();
+        }
         const saved = await saveSettings(patch, settingsPath);
         const effectiveKey = process.env.PUBBUG_API_KEY || saved?.pubbugApiKey || "";
+        const effectiveOaKey =
+          process.env.OPENALEX_API_KEY || process.env.OPENALEXAPIKEY || saved?.openalexApiKey || "";
         sendJson(res, 200, {
           ok: true,
           hasPubBugApiKey: Boolean(effectiveKey),
           maskedPubBugApiKey: maskKey(effectiveKey),
           autoSubmitToPubBug: Boolean(saved?.autoSubmitToPubBug),
+          hasOpenAlexApiKey: Boolean(effectiveOaKey),
+          maskedOpenAlexApiKey: maskKey(effectiveOaKey),
         });
         return;
       }
@@ -269,6 +291,7 @@ export function createAppHandler({
         const out = await fetchOpenAccessPdfs(activeDir, {
           limit: Number(body.limit || 15),
           sources: getSources(activeDir),
+          settingsPath,
         });
         sendJson(res, 200, { ...out, analytics: computeCohortAnalytics(out.manifest) });
         return;
@@ -463,6 +486,13 @@ export function createAppHandler({
         const { manifest } = await loadManifest(activeDir);
         res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8" });
         res.end(generateSpiderReportMarkdown(manifest));
+        return;
+      }
+
+      if (req.method === "GET" && path === "/api/export/html") {
+        const { manifest } = await loadManifest(activeDir);
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(generateCohortTableHtml(manifest));
         return;
       }
 

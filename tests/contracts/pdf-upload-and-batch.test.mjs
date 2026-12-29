@@ -70,6 +70,44 @@ test("fetchOpenAccessPdf falls back to Europe PMC when primary OA publisher URL 
   }
 });
 
+test("fetchOpenAccessPdf falls back to authenticated OpenAlex Content API without leaking api_key", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ayp-oa-content-"));
+  const fakeKey = "oa_demo_secret_9876";
+  try {
+    let sawContentAuth = false;
+    const mockHttp = {
+      async request(_service, url) {
+        if (url.includes("publisher-403.example")) {
+          throw new Error("pdf HTTP 403: Forbidden");
+        }
+        if (url.includes("ebi.ac.uk/europepmc")) {
+          return { resultList: { result: [] } };
+        }
+        if (url.includes("content.openalex.org/works/W1234567890.pdf")) {
+          assert.ok(url.includes(`api_key=${fakeKey}`));
+          sawContentAuth = true;
+          return SAMPLE_PDF;
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    };
+    const res = await fetchOpenAccessPdf("https://publisher-403.example/paper.pdf", {
+      destDir: dir,
+      doi: "10.1234/oa-content-test",
+      openalexId: "W1234567890",
+      openalexApiKey: fakeKey,
+      httpClient: mockHttp,
+    });
+    assert.equal(sawContentAuth, true);
+    assert.equal(res.source, "openalex_content_fallback");
+    assert.equal(res.isPdf, true);
+    assert.equal(res.resolvedUrl, "https://content.openalex.org/works/W1234567890.pdf");
+    assert.ok(!res.resolvedUrl.includes(fakeKey));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("attachLocalPdfToPaper, batch scanAllDownloadedPapers, and auto-submit on review work end-to-end", async () => {
   const ws = await mkdtemp(join(tmpdir(), "ayp-batch-"));
   const settingsPath = join(ws, "settings.json");
@@ -140,11 +178,19 @@ test("attachLocalPdfToPaper, batch scanAllDownloadedPapers, and auto-submit on r
 
     const saveSet = await invokeHandler(handler, "POST", "/api/settings", {
       pubbugApiKey: "pb_ag_demo_secret_1234",
+      openalexApiKey: "oa_demo_secret_5678",
       autoSubmitToPubBug: true,
     });
     assert.equal(saveSet.status, 200);
     assert.equal(saveSet.json().autoSubmitToPubBug, true);
     assert.equal(saveSet.json().hasPubBugApiKey, true);
+    assert.equal(saveSet.json().hasOpenAlexApiKey, true);
+    assert.ok(!saveSet.text.includes("oa_demo_secret_5678"));
+
+    const htmlRes = await invokeHandler(handler, "GET", "/api/export/html");
+    assert.equal(htmlRes.status, 200);
+    assert.match(htmlRes.text, /Cohort Verification Summary/);
+    assert.match(htmlRes.text, /DOI Coverage Waterfall/);
 
     const rev = await invokeHandler(handler, "POST", "/api/paper/review", {
       paperId: "10.99999/paywalled.1",

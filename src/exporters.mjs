@@ -8,11 +8,20 @@ function csvEscape(v) {
   return s;
 }
 
+function htmlEscape(v) {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 export function generateWorksCsv(works) {
   const headers = [
     "doi",
     "tier",
     "year",
+    "type",
     "title",
     "venue",
     "publisher",
@@ -34,6 +43,7 @@ export function generateWorksCsv(works) {
         w.doi,
         w.tier,
         w.year ?? "",
+        w.type || "",
         w.title,
         w.venue,
         w.publisher,
@@ -55,8 +65,140 @@ export function generateWorksCsv(works) {
   return lines.join("\n") + "\n";
 }
 
+export function generateCohortTableHtml(manifest) {
+  const stats = computeCohortAnalytics(manifest);
+  const wf = stats.coverageWaterfall;
+  const fmtPct = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)}%`);
+  const fmtRate = (v) => (v === null || v === undefined ? "—" : v.toFixed(2));
+
+  const slices = [
+    stats.seedAndTier1,
+    stats.tier2,
+    stats.overall,
+    ...(stats.quantitative.totalWorks > 0 ? [stats.quantitative] : []),
+    ...(stats.nonQuantitative.totalWorks > 0 ? [stats.nonQuantitative] : []),
+  ];
+
+  const sliceRowsHtml = slices
+    .map((row, idx) => {
+      const sb = row.severityBreakdown || {};
+      const highlight = idx === 0 || idx === 1 ? ' class="highlight"' : "";
+      return `        <tr${highlight}>
+          <td class="label">${htmlEscape(row.label)}</td>
+          <td class="num">${row.totalWorks}</td>
+          <td class="num">${row.auditedCount}</td>
+          <td class="num strong">${fmtPct(row.discrepancyRatePct)} <span class="muted">(${row.verifiedDiscrepancyPapers})</span></td>
+          <td class="num">${fmtRate(row.findingsPer100Pages)}</td>
+          <td class="num">${sb.decisionErrorPapers ?? 0}</td>
+          <td class="num">${sb.criticalPapers ?? 0}</td>
+          <td class="num">${sb.highPapers ?? 0}</td>
+          <td class="num">${(sb.mediumPapers ?? 0) + (sb.lowPapers ?? 0)}</td>
+        </tr>`;
+    })
+    .join("\n");
+
+  const waterfallRowsHtml = wf.rows
+    .filter((r) => r.count > 0 || r.key === "audited")
+    .map((r) => {
+      const highlight = r.key === "audited" ? ' class="highlight"' : "";
+      return `        <tr${highlight}>
+          <td class="label">${htmlEscape(r.label)}</td>
+          <td class="num strong">${r.count}</td>
+          <td class="num">${fmtPct(r.pctOfTotal)}</td>
+          <td class="muted">${htmlEscape(r.note)}</td>
+        </tr>`;
+    })
+    .join("\n");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cohort Audit Summary — ${htmlEscape(manifest.title)}</title>
+  <style>
+    :root { --bg:#ffffff; --fg:#111827; --muted:#4b5563; --border:#e5e7eb; --card:#f8fafc; --accent:#1d4ed8; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0f172a; --fg:#f1f5f9; --muted:#94a3b8; --border:#1e293b; --card:#1e293b; --accent:#60a5fa; }
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+    .wrap { max-width:960px; margin:0 auto; }
+    .hdr { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:8px; padding-bottom:8px; border-bottom:1px solid var(--border); margin-bottom:12px; }
+    h1 { margin:0; font-size:15px; font-weight:600; }
+    h2 { margin:16px 0 6px; font-size:13px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:0.03em; }
+    .sub { font-size:12px; color:var(--muted); }
+    .tbl-wrap { width:100%; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
+    th, td { padding:6px 8px; border-bottom:1px solid var(--border); text-align:left; white-space:nowrap; }
+    th { font-weight:600; color:var(--muted); }
+    th.num, td.num { text-align:right; }
+    td.label { font-weight:500; }
+    td.strong { font-weight:600; }
+    td.muted, .muted { color:var(--muted); font-weight:400; white-space:normal; }
+    tr.highlight { background:var(--card); }
+    tr.highlight td.label, tr.highlight td.strong { color:var(--accent); }
+    .foot { margin-top:12px; padding-top:8px; border-top:1px solid var(--border); font-size:12px; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      <h1>Cohort Verification Summary — ${htmlEscape(manifest.title)}</h1>
+      <div class="sub">Target Author(s) vs. Co-author Ring Split · Generated ${new Date().toISOString().slice(0, 10)} · Evidence-Only</div>
+    </div>
+
+    <h2>Authorship Split &amp; Discrepancy Rates</h2>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Cohort Slice</th>
+            <th class="num">DOIs</th>
+            <th class="num">Audited</th>
+            <th class="num">Verified Rate</th>
+            <th class="num">/ 100 pp.</th>
+            <th class="num">Decision (α=.05)</th>
+            <th class="num">Critical</th>
+            <th class="num">High</th>
+            <th class="num">Med / Low</th>
+          </tr>
+        </thead>
+        <tbody>
+${sliceRowsHtml}
+        </tbody>
+      </table>
+    </div>
+
+    <h2>DOI Coverage Waterfall (${wf.totalAdmitted} Admitted DOIs → ${wf.auditedCount} Audited${wf.actualArticlesTotal > 0 ? ` · ${fmtPct(wf.articleAuditedPct)} of ${wf.actualArticlesTotal} actual articles` : ""})</h2>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th class="num">DOIs</th>
+            <th class="num">% of ${wf.totalAdmitted}</th>
+            <th>Explanation</th>
+          </tr>
+        </thead>
+        <tbody>
+${waterfallRowsHtml}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="foot">
+      <strong>Evidence-Only Notice:</strong> Counts reflect visually/arithmetically verified findings only (${stats.excludedHomonymsCount} homonym(s) excluded). Absence of flags or unretrieved paywalled papers is not a clean bill of health; paywalls and bot gates are never bypassed.
+    </div>
+  </div>
+</body>
+</html>
+`;
+}
+
 export function generateSpiderReportMarkdown(manifest) {
   const stats = computeCohortAnalytics(manifest);
+  const wf = stats.coverageWaterfall;
   const confirmed = manifest.confirmedAuthors || [];
   const works = manifest.works || [];
   const tier1 = works.filter((w) => w.tier === "tier1");
@@ -74,22 +216,35 @@ export function generateSpiderReportMarkdown(manifest) {
     `- **Seed Mode:** \`${manifest.mode}\``,
     manifest.seed?.doi ? `- **Seed DOI:** \`${manifest.seed.doi}\` (${manifest.seed.title || ""})` : null,
     manifest.query?.name ? `- **Query:** ${manifest.query.name}${manifest.query.affiliation ? ` · ${manifest.query.affiliation}` : ""}` : null,
-    `- **Disambiguated Scope:** **${stats.overall.totalWorks} admitted works** (${tier1.length} Tier-1 author works, ${tier2.length} Tier-2 lab/collaborator works, ${stats.overall.oaCount} OA, ${needsVer.length} deferred for page-1 verification, **${homonyms.length} homonyms excluded**).`,
+    `- **Disambiguated Scope:** **${stats.overall.totalWorks} admitted works** (${stats.seedAndTier1.totalWorks} authored by target researcher(s) [Seed + Tier 1], ${tier2.length} Tier-2 co-author ring only [excl. target researcher(s)], ${stats.overall.oaCount} OA, ${needsVer.length} deferred for page-1 verification, **${homonyms.length} homonyms excluded**).`,
     `- **PubBug Clearinghouse:** ${manifest.clearinghouse?.status === "ok" ? `${manifest.clearinghouse.matchedCount} / ${manifest.clearinghouse.screenedCount} matched` : "not run / unavailable"} (*absence of a clearinghouse record is NOT a clean bill of health*).`,
     `- **Retractions / Corrections in Metadata:** ${stats.overall.retractedCount} retracted · ${stats.overall.correctionCount} correction/erratum notices.`,
     "",
     "> **Evidence-Only Notice:** This report summarizes deterministic statistical/arithmetic checks and public bibliographic metadata. Automated flags require human visual inspection against the original PDF before being treated as confirmed discrepancies.",
     "",
-    "## Cohort Verification Summary",
+    "## Cohort Verification Summary (Target Author vs. Co-author Ring Split)",
     "",
-    "| Slice | Works | OA | Audited | Verified Discrepancy Papers | Rate | Verified Findings | Pages | Findings / 100 pp |",
-    "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    "| Slice | Works | OA | Audited | Verified Discrepancy Papers | Rate | Decision (α=.05) | Verified Findings | Pages | Findings / 100 pp |",
+    "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
   ].filter((x) => x !== null);
 
-  for (const row of [stats.overall, stats.seedAndTier1, stats.tier2, stats.quantitative, stats.nonQuantitative]) {
+  for (const row of [stats.seedAndTier1, stats.tier2, stats.overall, stats.quantitative, stats.nonQuantitative]) {
     lines.push(
-      `| ${row.label} | ${row.totalWorks} | ${row.oaCount} | ${row.auditedCount} | ${row.verifiedDiscrepancyPapers} | ${fmtPct(row.discrepancyRatePct)} | ${row.verifiedFindings} | ${row.totalPages} | ${fmtRate(row.findingsPer100Pages)} |`,
+      `| ${row.label} | ${row.totalWorks} | ${row.oaCount} | ${row.auditedCount} | ${row.verifiedDiscrepancyPapers} | ${fmtPct(row.discrepancyRatePct)} | ${row.severityBreakdown?.decisionErrorPapers ?? 0} | ${row.verifiedFindings} | ${row.totalPages} | ${fmtRate(row.findingsPer100Pages)} |`,
     );
+  }
+
+  lines.push(
+    "",
+    `## DOI Coverage Waterfall (${wf.totalAdmitted} Admitted → ${wf.auditedCount} Audited; ${fmtPct(wf.articleAuditedPct)} of ${wf.actualArticlesTotal} Actual Articles)`,
+    "",
+    "| Category | DOIs | % of Admitted | Notes |",
+    "|---|---:|---:|---|",
+  );
+  for (const r of wf.rows) {
+    if (r.count > 0 || r.key === "audited") {
+      lines.push(`| ${r.label} | ${r.count} | ${fmtPct(r.pctOfTotal)} | ${r.note} |`);
+    }
   }
 
   if (stats.byPublisherPrefix.length > 0) {
@@ -138,10 +293,12 @@ export function generateSpiderReportMarkdown(manifest) {
 
 export function generateStudentLabBriefMarkdown(manifest) {
   const stats = computeCohortAnalytics(manifest);
+  const wf = stats.coverageWaterfall;
   const works = manifest.works || [];
   const verified = works.filter((w) => w.reviewStatus === "verified_discrepancy" || w.reviewStatus === "published");
   const flagged = works.filter((w) => w.reviewStatus === "flagged_unverified");
   const retracted = works.filter((w) => w.isRetracted || w.hasCorrection);
+  const fmtPct = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)}%`);
 
   const lines = [
     `# Lab Literature Due-Diligence Brief — ${manifest.title}`,
@@ -149,9 +306,10 @@ export function generateStudentLabBriefMarkdown(manifest) {
     `*Generated locally with [Audit Your Prof](https://audityourprof.org) (powered by [PubBug](https://pubbug.org)) on ${new Date().toISOString().slice(0, 10)}.*`,
     "",
     "## Snapshot",
-    `- **Disambiguated papers in scope:** ${stats.overall.totalWorks} (${stats.seedAndTier1.totalWorks} by professor, ${stats.tier2.totalWorks} from lab/collaborator network)`,
+    `- **Disambiguated papers in scope:** ${stats.overall.totalWorks} (${stats.seedAndTier1.totalWorks} authored by target researcher(s) [Seed + Tier 1], ${stats.tier2.totalWorks} in Tier-2 co-author ring without target researcher(s))`,
     `- **Homonyms safely excluded:** ${stats.excludedHomonymsCount} (preventing false attribution from researchers with similar names)`,
-    `- **Open-access PDFs available:** ${stats.overall.oaCount}`,
+    `- **Coverage waterfall:** ${wf.auditedCount} audited (${fmtPct(wf.articleAuditedPct)} of ${wf.actualArticlesTotal} actual articles) · ${wf.counts.books_and_chapters} books/chapters · ${wf.counts.non_paper_stubs} non-paper stubs · ${wf.counts.paywalled_closed_articles} closed paywalled articles · ${wf.counts.oa_blocked_or_failed} OA blocked/failed · ${wf.counts.oa_pending_fetch} OA pending`,
+    `- **Authorship split (verified discrepancies):** Target author(s): ${stats.seedAndTier1.verifiedDiscrepancyPapers}/${stats.seedAndTier1.auditedCount} (${fmtPct(stats.seedAndTier1.discrepancyRatePct)}) · Co-author ring only: ${stats.tier2.verifiedDiscrepancyPapers}/${stats.tier2.auditedCount} (${fmtPct(stats.tier2.discrepancyRatePct)})`,
     `- **PubBug clearinghouse records:** ${manifest.clearinghouse?.matchedCount ?? 0} existing record(s)`,
     `- **Official retractions / corrections in metadata:** ${stats.overall.retractedCount} retracted, ${stats.overall.correctionCount} corrected`,
     `- **Papers inspected locally:** ${stats.overall.auditedCount} (${verified.length} with verified mathematical/statistical discrepancies, ${flagged.length} with unverified automated flags)`,
@@ -208,6 +366,7 @@ export async function exportQueueBundle(manifest, outputDir) {
   const files = [
     ["SPIDER-REPORT.md", generateSpiderReportMarkdown(manifest)],
     ["LAB-BRIEF.md", generateStudentLabBriefMarkdown(manifest)],
+    ["COHORT-SUMMARY.html", generateCohortTableHtml(manifest)],
     ["tier1_dois.txt", tier1.map((w) => w.doi).filter(Boolean).join("\n") + (tier1.length ? "\n" : "")],
     ["tier1_works.csv", generateWorksCsv(tier1)],
     ["tier2_coauthor_ring_dois.txt", tier2.map((w) => w.doi).filter(Boolean).join("\n") + (tier2.length ? "\n" : "")],
