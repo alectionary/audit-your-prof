@@ -151,11 +151,13 @@ export class PubBugAdapter {
 }
 
 /**
- * Flatten PubBug verify JSON output into a normalized list of deterministic findings.
+ * Flatten PubBug verify JSON output (`pubbug.preflight.v1` or per-detector audit payloads)
+ * into a normalized list of deterministic findings.
  */
 export function normalizePubBugFindings(report) {
   if (!report || typeof report !== "object") return [];
   const findings = [];
+  const seen = new Set();
 
   const buckets = [
     ["statChecks", "statcheck"],
@@ -168,23 +170,33 @@ export function normalizePubBugFindings(report) {
     ["findings", "general"],
   ];
 
-  const targets = Array.isArray(report.files) ? report.files : [report];
+  // Inspect both the top-level report (e.g., pubbug.preflight.v1 `findings[]`)
+  // and any per-file nested reports.
+  const targets = [report, ...(Array.isArray(report.files) ? report.files : [])];
   for (const target of targets) {
+    if (!target || typeof target !== "object") continue;
     const src = target.report || target.audit || target;
     for (const [key, fallbackDetector] of buckets) {
       const arr = src?.[key];
       if (!Array.isArray(arr)) continue;
       for (const item of arr) {
+        const detector = item.detector || item.kind || item.ruleId || fallbackDetector;
+        const label = item.label || item.title || item.message || item.detail || `${detector} check`;
+        const excerpt = String(item.excerpt || item.snippet || item.context || item.location || "").slice(0, 280);
+        const dedupKey = `${detector}:${label}:${excerpt}`;
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
         findings.push({
-          id: item.id || `${fallbackDetector}-${findings.length + 1}`,
-          detector: item.detector || fallbackDetector,
+          id: item.id || `${detector}-${findings.length + 1}`,
+          detector,
           severity: String(item.severity || "MEDIUM").toUpperCase(),
-          label: item.label || item.title || item.message || `${fallbackDetector} check`,
-          reported: item.reported || item.reportedValue || "",
+          label,
+          reported: item.reported || item.reportedValue || item.location || "",
           computed: item.computed || item.computedValue || "",
-          excerpt: String(item.excerpt || item.snippet || item.context || "").slice(0, 280),
+          excerpt,
           explanation: item.explanation || item.detail || "",
           page: item.page || null,
+          proof: item.proof || null,
         });
       }
     }

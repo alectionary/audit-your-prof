@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "docs/images/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -26,8 +27,9 @@ jobs:
           persist-credentials: false
       - name: Assemble static site
         run: |
-          mkdir -p _site
+          mkdir -p _site/images
           cp -R site/. _site/
+          cp docs/images/*.svg _site/images/
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

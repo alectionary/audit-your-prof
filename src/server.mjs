@@ -3,9 +3,16 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyVerificationBundle, buildPaperVerificationPrompt, detectAiBackends, runAiVerification } from "./ai-runner.mjs";
+import {
+  applyVerificationBundle,
+  buildPaperVerificationPrompt,
+  detectAiBackends,
+  loadSettings,
+  runAiVerification,
+  saveSettings,
+} from "./ai-runner.mjs";
 import { computeCohortAnalytics } from "./analytics.mjs";
-import { DEFAULT_PORT, VALID_REVIEW_STATUSES } from "./constants.mjs";
+import { DEFAULT_PORT, STATE_DIRNAME, VALID_REVIEW_STATUSES } from "./constants.mjs";
 import { exportQueueBundle, generateSpiderReportMarkdown, generateStudentLabBriefMarkdown } from "./exporters.mjs";
 import {
   cloneDemoIntoWorkspace,
@@ -17,18 +24,24 @@ import {
 } from "./hub.mjs";
 import { excludeWorkAsHomonym, loadManifest, saveManifest } from "./manifest.mjs";
 import {
+  attachLocalPdfToPaper,
   confirmSeedAuthors,
   expandTier1,
   expandTier2,
   fetchOpenAccessPdfs,
   initFromAuthorSeed,
   initFromPaperSeed,
+  maybeAutoSubmitToPubBug,
   runClearinghouseScreen,
+  scanAllDownloadedPapers,
   scanPaperWithPubBug,
+  submitAllVerifiedToPubBug,
+  submitVerifiedPaperToPubBug,
 } from "./orchestrator.mjs";
 import { PubBugAdapter } from "./pubbug-adapter.mjs";
 import { buildPubBugHandoffForPaper } from "./pubbug-handoff.mjs";
 import { normalizeDoi } from "./rate-limit.mjs";
+import { renderPdfPageToPng } from "./sources/pdf-fetcher.mjs";
 
 const UI_HTML_PATH = join(dirname(fileURLToPath(import.meta.url)), "..", "ui", "index.html");
 
@@ -41,7 +54,7 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
+function readJsonBody(req, maxBytes = 60 * 1024 * 1024) {
   return new Promise((resolvePromise, rejectPromise) => {
     const chunks = [];
     let total = 0;
@@ -66,11 +79,19 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   });
 }
 
+function maskKey(k) {
+  const s = String(k || "").trim();
+  if (!s) return "";
+  if (s.length <= 10) return "••••••";
+  return `${s.slice(0, 6)}••••${s.slice(-4)}`;
+}
+
 export function createAppHandler({
   initialDir = null,
   workspaceDir = getDefaultWorkspaceDir(),
   sourcesFactory = null,
   pubbugAdapter = null,
+  settingsPath = undefined,
 } = {}) {
   let activeDir = initialDir ? resolve(initialDir) : null;
   const getSources = (dir) => (sourcesFactory ? sourcesFactory(dir) : undefined);
@@ -91,7 +112,51 @@ export function createAppHandler({
 
       if (req.method === "GET" && path === "/api/health") {
         const engine = await adapter.getEngineInfo();
-        sendJson(res, 200, { ok: true, activeDir, workspaceDir, engine, aiBackends: detectAiBackends() });
+        const settings = await loadSettings(settingsPath);
+        const keyPresent = Boolean(process.env.PUBBUG_API_KEY || settings?.pubbugApiKey);
+        sendJson(res, 200, {
+          ok: true,
+          activeDir,
+          workspaceDir,
+          engine,
+          aiBackends: detectAiBackends(),
+          pubbugSubmission: {
+            hasApiKey: keyPresent,
+            autoSubmitToPubBug: Boolean(settings?.autoSubmitToPubBug),
+          },
+        });
+        return;
+      }
+
+      if (req.method === "GET" && path === "/api/settings") {
+        const settings = await loadSettings(settingsPath);
+        const effectiveKey = process.env.PUBBUG_API_KEY || settings?.pubbugApiKey || "";
+        sendJson(res, 200, {
+          hasPubBugApiKey: Boolean(effectiveKey),
+          maskedPubBugApiKey: maskKey(effectiveKey),
+          autoSubmitToPubBug: Boolean(settings?.autoSubmitToPubBug),
+          keySource: process.env.PUBBUG_API_KEY ? "env" : settings?.pubbugApiKey ? "settings" : "none",
+        });
+        return;
+      }
+
+      if (req.method === "POST" && path === "/api/settings") {
+        const body = await readJsonBody(req);
+        const patch = {};
+        if (typeof body.autoSubmitToPubBug === "boolean") {
+          patch.autoSubmitToPubBug = body.autoSubmitToPubBug;
+        }
+        if (typeof body.pubbugApiKey === "string") {
+          patch.pubbugApiKey = body.pubbugApiKey.trim();
+        }
+        const saved = await saveSettings(patch, settingsPath);
+        const effectiveKey = process.env.PUBBUG_API_KEY || saved?.pubbugApiKey || "";
+        sendJson(res, 200, {
+          ok: true,
+          hasPubBugApiKey: Boolean(effectiveKey),
+          maskedPubBugApiKey: maskKey(effectiveKey),
+          autoSubmitToPubBug: Boolean(saved?.autoSubmitToPubBug),
+        });
         return;
       }
 
@@ -209,11 +274,56 @@ export function createAppHandler({
         return;
       }
 
+      if (req.method === "POST" && path === "/api/paper/upload-pdf") {
+        const body = await readJsonBody(req);
+        if (!body.paperId || !body.base64) {
+          sendJson(res, 400, { error: "paperId and base64 PDF content are required." });
+          return;
+        }
+        const buf = Buffer.from(String(body.base64).replace(/^data:application\/pdf;base64,/i, ""), "base64");
+        const out = await attachLocalPdfToPaper(activeDir, body.paperId, buf, body.filename || "uploaded.pdf");
+        sendJson(res, 200, {
+          paper: out.paper,
+          saved: out.saved,
+          manifest: out.manifest,
+          analytics: computeCohortAnalytics(out.manifest),
+        });
+        return;
+      }
+
+      if (req.method === "GET" && path === "/api/paper/page-image") {
+        const paperId = parsed.searchParams.get("paperId") || "";
+        const page = Number(parsed.searchParams.get("page") || 1);
+        const { manifest, root } = await loadManifest(activeDir);
+        const norm = normalizeDoi(paperId);
+        const paper = (manifest.works || []).find((w) => w.id === paperId || (norm && w.doi === norm));
+        if (!paper || !paper.localPdfPath) {
+          sendJson(res, 404, { error: "No local PDF attached for this paper." });
+          return;
+        }
+        const rendered = await renderPdfPageToPng(paper.localPdfPath, page, {
+          outDir: join(root, STATE_DIRNAME, "pages"),
+        });
+        res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "private, max-age=3600" });
+        res.end(rendered.buffer);
+        return;
+      }
+
       if (req.method === "POST" && path === "/api/scan") {
         const body = await readJsonBody(req);
         const out = await scanPaperWithPubBug(activeDir, body.paperId, { adapter });
         const { manifest } = await loadManifest(activeDir);
         sendJson(res, 200, { ...out, manifest, analytics: computeCohortAnalytics(manifest) });
+        return;
+      }
+
+      if (req.method === "POST" && path === "/api/scan-all") {
+        const body = await readJsonBody(req);
+        const out = await scanAllDownloadedPapers(activeDir, {
+          adapter,
+          onlyUnscanned: Boolean(body.onlyUnscanned),
+        });
+        sendJson(res, 200, { ...out, analytics: computeCohortAnalytics(out.manifest) });
         return;
       }
 
@@ -233,7 +343,18 @@ export function createAppHandler({
         if (typeof body.isQuantitative === "boolean") paper.isQuantitative = body.isQuantitative;
         if (Number.isInteger(body.pageCount) && body.pageCount > 0) paper.pageCount = body.pageCount;
         await saveManifest(activeDir, manifest);
-        sendJson(res, 200, { paper, manifest, analytics: computeCohortAnalytics(manifest) });
+
+        const autoSubmit = await maybeAutoSubmitToPubBug(activeDir, paper, {
+          sources: getSources(activeDir),
+          settingsPath,
+        });
+        const fresh = await loadManifest(activeDir);
+        sendJson(res, 200, {
+          paper: autoSubmit?.paper || paper,
+          autoSubmit: autoSubmit?.result || null,
+          manifest: fresh.manifest,
+          analytics: computeCohortAnalytics(fresh.manifest),
+        });
         return;
       }
 
@@ -273,7 +394,49 @@ export function createAppHandler({
         const aiRes = await runAiVerification(paper, { backendId: body.backendId, cwd: activeDir });
         applyVerificationBundle(paper, aiRes.bundle);
         await saveManifest(activeDir, manifest);
-        sendJson(res, 200, { paper, backend: aiRes.backend, manifest, analytics: computeCohortAnalytics(manifest) });
+
+        const autoSubmit = await maybeAutoSubmitToPubBug(activeDir, paper, {
+          sources: getSources(activeDir),
+          settingsPath,
+        });
+        const fresh = await loadManifest(activeDir);
+        sendJson(res, 200, {
+          paper: autoSubmit?.paper || paper,
+          backend: aiRes.backend,
+          autoSubmit: autoSubmit?.result || null,
+          manifest: fresh.manifest,
+          analytics: computeCohortAnalytics(fresh.manifest),
+        });
+        return;
+      }
+
+      if (req.method === "POST" && path === "/api/paper/submit-pubbug") {
+        const body = await readJsonBody(req);
+        const out = await submitVerifiedPaperToPubBug(activeDir, body.paperId, {
+          sources: getSources(activeDir),
+          apiKey: body.apiKey || "",
+          allowDuplicate: Boolean(body.allowDuplicate),
+          settingsPath,
+        });
+        sendJson(res, 200, {
+          ...out,
+          analytics: computeCohortAnalytics(out.manifest),
+        });
+        return;
+      }
+
+      if (req.method === "POST" && path === "/api/submit-pubbug-all") {
+        const body = await readJsonBody(req);
+        const out = await submitAllVerifiedToPubBug(activeDir, {
+          sources: getSources(activeDir),
+          apiKey: body.apiKey || "",
+          allowDuplicate: Boolean(body.allowDuplicate),
+          settingsPath,
+        });
+        sendJson(res, 200, {
+          ...out,
+          analytics: computeCohortAnalytics(out.manifest),
+        });
         return;
       }
 

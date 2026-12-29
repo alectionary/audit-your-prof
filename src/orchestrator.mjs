@@ -1,4 +1,5 @@
 import { join, resolve } from "node:path";
+import { loadSettings } from "./ai-runner.mjs";
 import { screenDoisAgainstPubBug } from "./clearinghouse.mjs";
 import { DEFAULT_LIMITS, STATE_DIRNAME } from "./constants.mjs";
 import { explainFindingForStudent } from "./explainer.mjs";
@@ -13,11 +14,16 @@ import {
 } from "./manifest.mjs";
 import { spiderTier1Corpus, spiderTier2LabNetwork } from "./network.mjs";
 import { normalizePubBugFindings, PubBugAdapter } from "./pubbug-adapter.mjs";
+import { submitPaperToPubBug } from "./pubbug-submit.mjs";
 import { normalizeDoi, PoliteHttpClient } from "./rate-limit.mjs";
 import { CrossRefSource } from "./sources/crossref.mjs";
 import { OpenAlexSource } from "./sources/openalex.mjs";
 import { OrcidSource } from "./sources/orcid.mjs";
-import { extractPageOnePreviewText, fetchOpenAccessPdf } from "./sources/pdf-fetcher.mjs";
+import {
+  extractPageOnePreviewText,
+  fetchOpenAccessPdf,
+  saveUploadedPdfBuffer,
+} from "./sources/pdf-fetcher.mjs";
 import { RorSource } from "./sources/ror.mjs";
 import { ZenodoSource } from "./sources/zenodo.mjs";
 
@@ -131,7 +137,15 @@ export async function expandTier1(projectDir, { sources, maxWorks = DEFAULT_LIMI
   }
 
   await saveManifest(projectDir, manifest);
-  return { manifest, stats: { tier1Added: out.tier1.length, needsVerification: out.needsVerification.length, excludedHomonyms: out.excludedHomonyms.length, recurringCoauthors: out.recurringCoauthors.length } };
+  return {
+    manifest,
+    stats: {
+      tier1Added: out.tier1.length,
+      needsVerification: out.needsVerification.length,
+      excludedHomonyms: out.excludedHomonyms.length,
+      recurringCoauthors: out.recurringCoauthors.length,
+    },
+  };
 }
 
 export async function expandTier2(
@@ -145,9 +159,10 @@ export async function expandTier2(
 ) {
   const { manifest } = await loadManifest(projectDir);
   const allCo = manifest.recurringCoauthors || [];
-  const chosen = Array.isArray(coauthorIds) && coauthorIds.length > 0
-    ? allCo.filter((c) => coauthorIds.includes(c.id) || coauthorIds.includes(c.openalexId))
-    : allCo.slice(0, topK);
+  const chosen =
+    Array.isArray(coauthorIds) && coauthorIds.length > 0
+      ? allCo.filter((c) => coauthorIds.includes(c.id) || coauthorIds.includes(c.openalexId))
+      : allCo.slice(0, topK);
 
   const src = sources || createSources({ projectDir });
   const existingDois = new Set((manifest.works || []).map((w) => w.doi).filter(Boolean));
@@ -170,7 +185,14 @@ export async function expandTier2(
   }
 
   await saveManifest(projectDir, manifest);
-  return { manifest, stats: { tier2Added: out.tier2.length, needsVerification: out.needsVerification.length, excludedHomonyms: out.excludedHomonyms.length } };
+  return {
+    manifest,
+    stats: {
+      tier2Added: out.tier2.length,
+      needsVerification: out.needsVerification.length,
+      excludedHomonyms: out.excludedHomonyms.length,
+    },
+  };
 }
 
 export async function runClearinghouseScreen(projectDir, { sources, endpoint } = {}) {
@@ -191,7 +213,8 @@ export async function runClearinghouseScreen(projectDir, { sources, endpoint } =
   };
 
   for (const w of manifest.works || []) {
-    const m = (w.doi && res.matches[normalizeDoi(w.doi)]) ||
+    const m =
+      (w.doi && res.matches[normalizeDoi(w.doi)]) ||
       (w.aliasDois || []).map((a) => res.matches[normalizeDoi(a)]).find(Boolean) ||
       null;
     if (m) w.clearinghouseMatch = m;
@@ -201,22 +224,32 @@ export async function runClearinghouseScreen(projectDir, { sources, endpoint } =
   return { manifest, clearinghouse: res };
 }
 
-export async function fetchOpenAccessPdfs(projectDir, { limit = DEFAULT_LIMITS.defaultPdfFetchLimit, tiers = ["seed", "tier1", "tier2"], sources } = {}) {
+export async function fetchOpenAccessPdfs(
+  projectDir,
+  { limit = DEFAULT_LIMITS.defaultPdfFetchLimit, tiers = ["seed", "tier1", "tier2"], sources } = {},
+) {
   const { manifest, root } = await loadManifest(projectDir);
   const src = sources || createSources({ projectDir });
   const pdfDir = join(root, STATE_DIRNAME, "pdfs");
   const candidates = (manifest.works || [])
-    .filter((w) => tiers.includes(w.tier) && w.oaPdfUrl && !w.localPdfPath)
+    .filter((w) => tiers.includes(w.tier) && !w.localPdfPath && (w.oaPdfUrl || w.doi))
     .slice(0, limit);
 
   const fetched = [];
   const errors = [];
   for (const w of candidates) {
     try {
-      const res = await fetchOpenAccessPdf(w.oaPdfUrl, { destDir: pdfDir, doi: w.doi || w.id, httpClient: src.http });
+      const res = await fetchOpenAccessPdf(w.oaPdfUrl, {
+        destDir: pdfDir,
+        doi: w.doi || w.id,
+        httpClient: src.http,
+        enableEuropePmcFallback: true,
+      });
       w.localPdfPath = res.path;
       w.pdfSha256 = res.sha256;
-      fetched.push({ id: w.id, doi: w.doi, path: res.path, bytes: res.bytes });
+      w.isOa = true;
+      if (res.resolvedUrl && !w.oaPdfUrl) w.oaPdfUrl = res.resolvedUrl;
+      fetched.push({ id: w.id, doi: w.doi, path: res.path, bytes: res.bytes, source: res.source });
     } catch (err) {
       errors.push({ id: w.id, doi: w.doi, url: w.oaPdfUrl, error: String(err?.message || err) });
     }
@@ -224,6 +257,22 @@ export async function fetchOpenAccessPdfs(projectDir, { limit = DEFAULT_LIMITS.d
 
   await saveManifest(projectDir, manifest);
   return { manifest, fetched, errors };
+}
+
+export async function attachLocalPdfToPaper(projectDir, paperIdOrDoi, pdfBuffer, filename = "paper.pdf") {
+  const { manifest, root } = await loadManifest(projectDir);
+  const norm = normalizeDoi(paperIdOrDoi);
+  const paper = (manifest.works || []).find((w) => w.id === paperIdOrDoi || (norm && w.doi === norm));
+  if (!paper) {
+    throw new Error(`Paper not found in manifest: ${paperIdOrDoi}`);
+  }
+  const pdfDir = join(root, STATE_DIRNAME, "pdfs");
+  const saved = await saveUploadedPdfBuffer(pdfBuffer, { destDir: pdfDir, doi: paper.doi || paper.id, filename });
+  paper.localPdfPath = saved.path;
+  paper.pdfSha256 = saved.sha256;
+  paper.page1Preview = await extractPageOnePreviewText(saved.path).catch(() => "");
+  await saveManifest(projectDir, manifest);
+  return { paper, saved, manifest };
 }
 
 export async function scanPaperWithPubBug(projectDir, paperIdOrDoi, { adapter, pubbugBin = "auto" } = {}) {
@@ -234,7 +283,7 @@ export async function scanPaperWithPubBug(projectDir, paperIdOrDoi, { adapter, p
     throw new Error(`Paper not found in manifest: ${paperIdOrDoi}`);
   }
   if (!paper.localPdfPath) {
-    throw new Error(`No local PDF downloaded yet for "${paper.title}". Fetch OA PDF first or attach a local PDF.`);
+    throw new Error(`No local PDF downloaded yet for "${paper.title}". Fetch OA PDF first or drop a local PDF.`);
   }
 
   const pubbug = adapter || new PubBugAdapter({ pubbugBin });
@@ -261,11 +310,91 @@ export async function scanPaperWithPubBug(projectDir, paperIdOrDoi, { adapter, p
     paper.reviewStatus = explained.length > 0 ? "flagged_unverified" : "clean";
   }
 
-  // Extract lightweight page-1 preview text if useful for provenance
   if (!paper.page1Preview) {
     paper.page1Preview = await extractPageOnePreviewText(paper.localPdfPath).catch(() => "");
   }
 
   await saveManifest(projectDir, manifest);
   return { paper, findingsCount: explained.length };
+}
+
+/**
+ * Batch-scan all papers that have a local PDF downloaded/attached.
+ */
+export async function scanAllDownloadedPapers(projectDir, { adapter, pubbugBin = "auto", onlyUnscanned = false } = {}) {
+  const { manifest } = await loadManifest(projectDir);
+  const pubbug = adapter || new PubBugAdapter({ pubbugBin });
+  const targets = (manifest.works || []).filter(
+    (w) => w.localPdfPath && (!onlyUnscanned || !w.scanSummary),
+  );
+
+  const results = [];
+  const errors = [];
+  for (const w of targets) {
+    try {
+      const out = await scanPaperWithPubBug(projectDir, w.id, { adapter: pubbug });
+      results.push({ id: w.id, doi: w.doi, title: w.title, findingsCount: out.findingsCount });
+    } catch (err) {
+      errors.push({ id: w.id, doi: w.doi, error: String(err?.message || err) });
+    }
+  }
+  const latest = await loadManifest(projectDir);
+  return { manifest: latest.manifest, scanned: results, errors };
+}
+
+/**
+ * Submit one verified paper (or all verified_discrepancy papers) to PubBug.
+ */
+export async function submitVerifiedPaperToPubBug(
+  projectDir,
+  paperIdOrDoi,
+  { sources, apiKey = "", endpoint, allowDuplicate = false, settingsPath } = {},
+) {
+  const { manifest } = await loadManifest(projectDir);
+  const norm = normalizeDoi(paperIdOrDoi);
+  const paper = (manifest.works || []).find((w) => w.id === paperIdOrDoi || (norm && w.doi === norm));
+  if (!paper) {
+    throw new Error(`Paper not found: ${paperIdOrDoi}`);
+  }
+  const src = sources || createSources({ projectDir });
+  const res = await submitPaperToPubBug(paper, {
+    httpClient: src.http,
+    apiKey,
+    endpoint,
+    allowDuplicate,
+    settingsPath,
+  });
+  await saveManifest(projectDir, manifest);
+  return { result: res, paper, manifest };
+}
+
+export async function submitAllVerifiedToPubBug(
+  projectDir,
+  { sources, apiKey = "", endpoint, allowDuplicate = false, settingsPath } = {},
+) {
+  const { manifest } = await loadManifest(projectDir);
+  const src = sources || createSources({ projectDir });
+  const targets = (manifest.works || []).filter((w) => w.reviewStatus === "verified_discrepancy");
+  const outcomes = [];
+  for (const paper of targets) {
+    const res = await submitPaperToPubBug(paper, {
+      httpClient: src.http,
+      apiKey,
+      endpoint,
+      allowDuplicate,
+      settingsPath,
+    });
+    outcomes.push({ id: paper.id, doi: paper.doi, ...res });
+  }
+  await saveManifest(projectDir, manifest);
+  return { manifest, outcomes };
+}
+
+export async function maybeAutoSubmitToPubBug(projectDir, paper, { sources, settingsPath, endpoint } = {}) {
+  if (!paper || paper.reviewStatus !== "verified_discrepancy") return null;
+  const settings = await loadSettings(settingsPath).catch(() => ({}));
+  const envAuto = process.env.AUDIT_YOUR_PROF_AUTO_SUBMIT === "1" || process.env.PUBBUG_AUTO_SUBMIT === "1";
+  const enabled = settings?.autoSubmitToPubBug !== undefined ? Boolean(settings.autoSubmitToPubBug) : envAuto;
+  if (!enabled) return null;
+  return submitVerifiedPaperToPubBug(projectDir, paper.id, { sources, settingsPath, endpoint });
 }

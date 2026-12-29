@@ -6,7 +6,7 @@
   <title>Audit Your Prof — Local Due Diligence on a Lab's Published Papers</title>
   <meta name="description" content="Before you spend 5 years in a lab—or build your thesis on a paper—run local, private statistical and arithmetic checks across a professor's disambiguated publications." />
   <meta property="og:title" content="Audit Your Prof — Local Due Diligence on a Lab's Published Papers" />
-  <meta property="og:description" content="Enter a professor + university or paste a paper link. Disambiguate homonyms, check PubBug & retraction status, and verify numbers locally on your laptop." />
+  <meta property="og:description" content="Enter a professor + university or paste a paper link. Disambiguate homonyms, check PubBug & retraction status, verify numbers locally, and submit verified findings to PubBug." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://audityourprof.org/" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111827'/><text x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='-apple-system,sans-serif' font-weight='700' font-size='11'>AYP</text></svg>" />
@@ -15,7 +15,6 @@
       --bg: #fafafa; --surface: #ffffff; --soft: #f4f4f5; --border: #e4e4e7;
       --text: #09090b; --muted: #52525b; --subtle: #71717a;
       --accent: #2563eb; --accent-dark: #1d4ed8; --accent-soft: #eff6ff;
-      --ok: #15803d; --ok-bg: #dcfce7;
       --code-bg: #0f172a; --code-text: #f8fafc;
       --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.04);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
@@ -31,15 +30,15 @@
     .nav { max-width: 1100px; margin: 0 auto; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); font-size: 15.5px; }
     .logo { width: 32px; height: 32px; border-radius: 8px; background: #111827; color: #fff; display: grid; place-items: center; font-size: 11.5px; font-weight: 800; }
-    .nav-links { display: flex; gap: 18px; font-size: 14px; font-weight: 500; }
+    .nav-links { display: flex; gap: 18px; font-size: 14px; font-weight: 500; flex-wrap: wrap; }
     .nav-links a { color: var(--muted); }
-    .hero { max-width: 960px; margin: 0 auto; padding: 68px 24px 44px; text-align: center; }
+    .hero { max-width: 960px; margin: 0 auto; padding: 64px 24px 36px; text-align: center; }
     .eyebrow {
       display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
       background: var(--accent-soft); color: var(--accent); margin-bottom: 16px;
     }
     h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.1; letter-spacing: -.03em; margin: 0 0 18px; }
-    .lead { font-size: 18px; color: var(--muted); max-width: 720px; margin: 0 auto 28px; }
+    .lead { font-size: 18px; color: var(--muted); max-width: 740px; margin: 0 auto 28px; }
     .cta-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
     .btn {
       display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 10px;
@@ -47,11 +46,13 @@
     }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     .btn.primary:hover { background: var(--accent-dark); text-decoration: none; }
-    .section { max-width: 1100px; margin: 0 auto; padding: 36px 24px; }
+    .section { max-width: 1100px; margin: 0 auto; padding: 32px 24px; }
     .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 20px; }
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px; box-shadow: var(--shadow); }
     .card h3 { margin: 0 0 8px; font-size: 17px; }
     .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+    .preview-img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--border); box-shadow: var(--shadow); display: block; }
     pre {
       background: var(--code-bg); color: var(--code-text); padding: 16px 18px; border-radius: 12px;
       overflow-x: auto; font-size: 13.5px; margin: 10px 0 0;
@@ -75,6 +76,7 @@
       </a>
       <div class="nav-links">
         <a href="#how">How it works</a>
+        <a href="#preview">Inside the App</a>
         <a href="#install">Install</a>
         <a href="#principles">Guardrails</a>
         <a href="https://thesisworkbench.org">Thesis Workbench</a>
@@ -87,27 +89,41 @@
     <span class="eyebrow">Open-Source · Runs Locally on Your Laptop · Powered by PubBug</span>
     <h1>Check a lab's published papers before you commit 5 years to it.</h1>
     <p class="lead">
-      Enter a professor's name and university—or paste a paper DOI. <strong>Audit Your Prof</strong> disambiguates homonyms, checks retractions and the PubBug clearinghouse, and verifies statistics and tables locally on your machine.
+      Enter a professor's name and university—or paste a paper DOI. <strong>Audit Your Prof</strong> disambiguates homonyms, checks retractions and the PubBug clearinghouse, verifies statistics side-by-side with the PDF, and submits verified findings back to <a href="https://pubbug.org">PubBug</a>.
     </p>
     <div class="cta-row">
       <a class="btn primary" href="#install">Install Free (Mac &amp; Windows)</a>
-      <a class="btn" href="https://github.com/alectionary/audit-your-prof">View Source on GitHub</a>
+      <a class="btn" href="https://github.com/alectionary/audit-your-prof/blob/main/docs/walkthrough.md">Read Walkthrough</a>
+      <a class="btn" href="https://github.com/alectionary/audit-your-prof">View Source</a>
     </div>
   </section>
 
   <section class="section" id="how">
     <div class="grid-3">
       <div class="card">
-        <h3>1. Start from a Name or Paper</h3>
-        <p>Type <em>"Prof. Name + University"</em> or paste any DOI / paper URL. Resolve OpenAlex, CrossRef, ROR, and ORCID profiles in seconds—with an explicit <strong>Confirm Person</strong> step so homonyms never get mixed in.</p>
+        <h3>1. Name + University or Paper DOI</h3>
+        <p>Resolve OpenAlex, CrossRef, ROR, and ORCID profiles in seconds—with a mandatory <strong>Confirm Person</strong> screen so common-name homonyms never contaminate your audit.</p>
       </div>
       <div class="card">
-        <h3>2. Spider the Lab Network</h3>
-        <p>Pull the professor's open-access works (Tier 1), check retractions, corrections, and live <a href="https://pubbug.org">PubBug</a> records, and optionally expand to frequent lab co-authors (Tier 2).</p>
+        <h3>2. Batch Scan OA &amp; Library PDFs</h3>
+        <p>Fetch open-access PDFs automatically (with Europe PMC fallback), attach university-library PDFs for paywalled papers, and batch-scan locally with <a href="https://github.com/dnncha/pubbug">PubBug</a>.</p>
       </div>
       <div class="card">
-        <h3>3. Verify Locally in Plain English</h3>
-        <p>Run deterministic <a href="https://github.com/dnncha/pubbug">PubBug</a> checks on downloaded PDFs right on your laptop. Every flag comes with a plain-English explanation and a false-positive checklist—plus optional 1-click AI verification.</p>
+        <h3>3. Verify &amp; Contribute to PubBug</h3>
+        <p>Inspect rendered PDF pages beside plain-English explainers and false-positive checklists. Verified findings pass live <code>preflight_anti_fp</code> and submit cleanly to <a href="https://pubbug.org">pubbug.org</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="preview">
+    <div class="grid-2">
+      <div>
+        <img class="preview-img" src="images/01-confirm-person.svg" alt="Audit Your Prof Confirm Person Zero-Homonym Gate" />
+        <p style="color:var(--muted);font-size:13.5px;margin-top:8px;"><strong>Zero-Homonym Gate:</strong> Confirm exact ORCID, institution, and sample titles before spidering.</p>
+      </div>
+      <div>
+        <img class="preview-img" src="images/02-inspect-findings.svg" alt="Audit Your Prof Side-by-Side PDF Page Viewer and PubBug Submission" />
+        <p style="color:var(--muted);font-size:13.5px;margin-top:8px;"><strong>Side-by-Side Verification:</strong> Check exact PDF tables next to plain-English explainers and 1-click PubBug submission.</p>
       </div>
     </div>
   </section>
@@ -115,7 +131,7 @@
   <section class="section" id="install">
     <div class="card">
       <h2 style="margin-top:0;">Quick Install (Requires Node.js 22+)</h2>
-      <p style="color:var(--muted);margin-top:0;">Everything runs locally at <code>http://127.0.0.1:4322</code>. No account, no cloud uploads, no AI subscription required.</p>
+      <p style="color:var(--muted);margin-top:0;">Runs locally at <code>http://127.0.0.1:4322</code> (side-by-side with Thesis Workbench on <code>4321</code>). Zero npm dependencies.</p>
       <p><strong>macOS / Linux (paste once in Terminal):</strong></p>
       <pre>curl -fsSL https://raw.githubusercontent.com/alectionary/audit-your-prof/main/install.sh | bash</pre>
       <p style="margin-top:18px;"><strong>Windows 10 / 11 (paste once in PowerShell):</strong></p>
@@ -126,16 +142,16 @@
   <section class="section" id="principles">
     <div class="trust">
       <div>
-        <h3>Private by Architecture</h3>
-        <p style="color:var(--muted);font-size:14px;">Searches stay on your laptop. There is no central server tracking which professor or lab you inspected, and no public leaderboard.</p>
+        <h3>Private Searches</h3>
+        <p style="color:var(--muted);font-size:14px;">Searches stay on your laptop. No central server tracks which professor or lab you inspected, and nothing leaves your machine unless you verify a finding and enable PubBug submission.</p>
       </div>
       <div>
-        <h3>Zero-Homonym Standard</h3>
-        <p style="color:var(--muted);font-size:14px;">Common names are frequently conflated in bibliographic databases. Every admitted paper requires a positive identity signal, and excluded homonyms are logged transparently.</p>
+        <h3>Preflight-Gated PubBug Sync</h3>
+        <p style="color:var(--muted);font-size:14px;">Every PubBug submission runs live <code>lookup_paper</code> dedup and <code>preflight_anti_fp</code> anti-false-positive checks—hard-blocking likely false positives automatically.</p>
       </div>
       <div>
         <h3>Facts, Never "Grades"</h3>
-        <p style="color:var(--muted);font-size:14px;">We never assign misconduct scores or letter grades. Automated flags are starting points for reading the PDF carefully—and zero flags is not a clean bill of health.</p>
+        <p style="color:var(--muted);font-size:14px;">No misconduct scores or letter grades—just verifiable statistical/arithmetic checks, official retraction/correction metadata, and transparent homonym logs.</p>
       </div>
     </div>
   </section>
@@ -143,7 +159,7 @@
   <footer>
     MIT License · Built by <a href="https://github.com/alectionary">alectionary</a> ·
     Sister project to <a href="https://thesisworkbench.org">Thesis Workbench</a> ·
-    Deterministic checks powered by <a href="https://pubbug.org">PubBug</a>
+    Deterministic checks &amp; clearinghouse powered by <a href="https://pubbug.org">PubBug</a>
   </footer>
 </body>
 </html>

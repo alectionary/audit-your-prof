@@ -23,8 +23,8 @@
       border-bottom: 1px solid var(--border);
     }
     .topbar {
-      max-width: 1240px; margin: 0 auto; padding: 12px 20px;
-      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+      max-width: 1320px; margin: 0 auto; padding: 12px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
     }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
     .logo {
@@ -46,19 +46,20 @@
     .pill.warn { background: var(--warn-bg); color: var(--warn); }
     .pill.bad { background: var(--bad-bg); color: var(--bad); }
     .pill.accent { background: var(--accent-soft); color: var(--accent); }
-    main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 64px; }
+    main { max-width: 1320px; margin: 0 auto; padding: 24px 20px 64px; }
     .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
+    .inspect-split { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(360px, 1.05fr); gap: 18px; align-items: start; }
+    @media (max-width: 960px) { .inspect-split { grid-template-columns: 1fr; } }
     .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
       padding: 20px; box-shadow: var(--shadow); margin-bottom: 18px;
     }
     h1, h2, h3 { margin: 0 0 10px; letter-spacing: -.02em; }
-    h1 { font-size: 24px; }
     h2 { font-size: 17px; }
     h3 { font-size: 14.5px; }
     p.muted, .muted { color: var(--muted); font-size: 13.5px; margin: 0 0 12px; }
     label { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 10px 0 4px; }
-    input[type=text], textarea, select {
+    input[type=text], input[type=password], textarea, select {
       width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px;
       font: inherit; font-size: 13.5px; background: #fff; color: var(--text);
     }
@@ -71,6 +72,7 @@
     .btn:hover { background: var(--soft); }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     .btn.primary:hover { background: var(--accent-dark); }
+    .btn.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
     .btn.danger { background: var(--bad-bg); border-color: #fecaca; color: var(--bad); }
     .btn.sm { padding: 5px 10px; font-size: 12px; }
     .btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -80,6 +82,7 @@
       padding: 12px 14px; border-radius: 10px; font-size: 13px; margin-bottom: 16px;
       background: var(--accent-soft); border: 1px solid #bfdbfe; color: #1e3a8a;
     }
+    .banner.ok { background: var(--ok-bg); border-color: #bbf7d0; color: #14532d; }
     .banner.warn { background: var(--warn-bg); border-color: #fde68a; color: #78350f; }
     .banner.err { background: var(--bad-bg); border-color: #fecaca; color: #991b1b; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -96,6 +99,11 @@
     }
     .checklist { margin: 8px 0 0 18px; padding: 0; font-size: 12.5px; color: var(--muted); }
     .checklist li { margin-bottom: 4px; }
+    .pdf-frame {
+      border: 1px solid var(--border); border-radius: 12px; background: var(--soft);
+      padding: 12px; text-align: center; min-height: 420px; position: sticky; top: 76px;
+    }
+    .pdf-frame img { max-width: 100%; height: auto; border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,.08); background: #fff; }
     #toast {
       position: fixed; bottom: 20px; right: 20px; background: #111827; color: #fff;
       padding: 10px 14px; border-radius: 10px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.2);
@@ -109,7 +117,8 @@
       <div class="brand">
         <div class="logo">AYP</div>
         <span>Audit Your Prof</span>
-        <span class="pill ok">Local-First · Private</span>
+        <span class="pill ok">Local-First</span>
+        <span id="pubbugModePill" class="pill">PubBug Sync: Manual</span>
         <span id="activeTitlePill" class="pill hidden"></span>
       </div>
       <nav class="tabs" id="navTabs">
@@ -117,18 +126,48 @@
         <button class="tab" data-tab="confirm">2. Confirm Person</button>
         <button class="tab" data-tab="papers">3. Papers &amp; Lab Network</button>
         <button class="tab" data-tab="findings">4. Inspect Findings</button>
-        <button class="tab" data-tab="brief">5. Due-Diligence Brief</button>
+        <button class="tab" data-tab="brief">5. Brief &amp; PubBug</button>
       </nav>
+      <button class="btn sm" id="btnToggleSettings">PubBug Settings</button>
     </div>
   </header>
 
   <main>
     <div id="errorBanner" class="banner err hidden"></div>
 
+    <!-- SETTINGS DRAWER -->
+    <div id="settingsPanel" class="card hidden">
+      <div class="row">
+        <div>
+          <h2 style="margin:0;">PubBug Live Submission Settings</h2>
+          <p class="muted" style="margin:4px 0 0;">Automatically submit visually/arithmetically verified findings (<code>verified_discrepancy</code>) to <strong>pubbug.org</strong> after passing live <code>lookup_paper</code> dedup + <code>preflight_anti_fp</code> anti-false-positive checks.</p>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn sm" id="btnCloseSettings">Close</button>
+      </div>
+      <div class="grid-2" style="margin-top:12px;">
+        <div>
+          <label for="inPubBugKey">PubBug Agent API Key (<code>pb_ag_...</code>, optional)</label>
+          <input id="inPubBugKey" type="password" placeholder="Leave blank for keyless handoff links, or paste pb_ag_..." />
+          <div id="keyStatusText" class="muted" style="margin-top:4px;font-size:12px;"></div>
+        </div>
+        <div style="display:flex;flex-direction:column;justify-content:center;">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;color:var(--text);">
+            <input id="chkAutoSubmit" type="checkbox" style="width:18px;height:18px;" />
+            <span><strong>Auto-submit verified findings to PubBug</strong> whenever a paper is verified</span>
+          </label>
+          <p class="muted" style="font-size:12px;margin:6px 0 0;">Unverified detector hits are never submitted automatically. Every submission must pass live <code>preflight_anti_fp</code> (hard-blocked on <code>BLOCK_LIKELY_FP</code>).</p>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <button class="btn primary sm" id="btnSaveSettings">Save PubBug Settings</button>
+      </div>
+    </div>
+
     <!-- TAB 1: START & MY LABS -->
     <section id="tab-start">
       <div class="banner">
-        <strong>Private &amp; Evidence-Only:</strong> Everything runs locally on your laptop. Searches are never logged on a central server, no professor is given a "score" or "grade," and automated flags always require visual confirmation against the original PDF.
+        <strong>Private &amp; Evidence-Only:</strong> Everything runs locally on your laptop. Searches are never logged on a central server, no professor is given a "score" or "grade," and automated flags always require visual confirmation against the original PDF before being shared with PubBug.
       </div>
 
       <div class="grid-2">
@@ -150,7 +189,7 @@
           <h2>Start from a Paper Link or DOI</h2>
           <p class="muted">Have a paper from a syllabus, journal club, or lab website? Paste its DOI or URL to spider out the authors' other published works.</p>
           <label for="inPaper">Paper DOI or Publisher URL</label>
-          <input id="inPaper" type="text" placeholder="e.g., 10.1038/... or https://doi.org/..." />
+          <input id="inPaper" type="text" placeholder="e.g., 10.62486/mo202551 or https://doi.org/..." />
           <div class="row" style="margin-top:14px;">
             <button class="btn primary" id="btnSeedPaper">Resolve Paper &amp; Authors</button>
           </div>
@@ -195,9 +234,11 @@
           <span class="spacer"></span>
           <button class="btn sm" id="btnScreen">Check PubBug Clearinghouse</button>
           <button class="btn sm" id="btnFetchPdfs">Download OA PDFs (15)</button>
+          <button class="btn sm ok" id="btnScanAll">Scan All Downloaded PDFs</button>
           <button class="btn sm primary" id="btnExpandTier2">Expand Lab Co-Authors (Tier 2)</button>
         </div>
-        <div class="row" style="margin-top:12px;">
+        <p class="muted" style="margin-top:8px;">Have university-library access to a paywalled paper? Click <strong>Attach PDF</strong> on any row to drop in your local PDF and run PubBug checks offline.</p>
+        <div class="row" style="margin-top:10px;">
           <select id="filterTier" style="max-width:220px;">
             <option value="all">All admitted tiers</option>
             <option value="seed">Seed paper</option>
@@ -210,15 +251,16 @@
             <option value="unaudited">Unaudited</option>
             <option value="flagged_unverified">Flagged (unverified)</option>
             <option value="verified_discrepancy">Verified discrepancy</option>
+            <option value="published">Published on PubBug</option>
             <option value="clean">Clean</option>
           </select>
         </div>
         <div id="papersTableWrap" style="margin-top:12px; overflow-x:auto;"></div>
       </div>
 
-      <div class="card" id="coauthorCard">
+      <div class="card">
         <h3>Recurring Lab Collaborators (Tier-2 Candidates)</h3>
-        <p class="muted">Co-authors who appear on 2+ confirmed papers with the professor. Expand only the collaborators you want to include.</p>
+        <p class="muted">Co-authors who appear on 2+ confirmed papers with the professor.</p>
         <div id="coauthorList"></div>
       </div>
 
@@ -238,34 +280,46 @@
             <select id="selectInspectPaper"></select>
           </div>
           <button class="btn sm" id="btnScanSelected">Run Local PubBug Scan</button>
-          <button class="btn sm" id="btnAiPrompt">Copy AI Verification Prompt</button>
-          <button class="btn sm primary" id="btnHandoff">PubBug Draft Handoff</button>
+          <button class="btn sm" id="btnAiPrompt">Copy AI Prompt</button>
+          <button class="btn sm ok" id="btnSubmitPubBug">Submit to PubBug</button>
+          <button class="btn sm primary" id="btnHandoff">Offline Handoff Link</button>
         </div>
         <div id="inspectBody" style="margin-top:16px;"></div>
       </div>
     </section>
 
-    <!-- TAB 5: DUE-DILIGENCE BRIEF -->
+    <!-- TAB 5: DUE-DILIGENCE BRIEF & PUBBUG -->
     <section id="tab-brief" class="hidden">
       <div class="card">
         <div class="row">
           <div>
-            <h2>Private Lab Due-Diligence Brief &amp; Spider Report</h2>
-            <p class="muted">Export a clean summary for your own grad-school decision, a journal club worksheet, or a full spider CSV/DOI queue.</p>
+            <h2>Private Lab Due-Diligence Brief &amp; PubBug Submission</h2>
+            <p class="muted">Export your private brief, full Spider Report + CSVs, or batch-submit all verified discrepancies to PubBug (passing live anti-FP preflight).</p>
           </div>
           <span class="spacer"></span>
+          <button class="btn sm ok" id="btnSubmitAllPubBug">Submit All Verified to PubBug</button>
           <button class="btn sm" id="btnExportBundle">Export All Files to Disk</button>
           <button class="btn sm primary" id="btnToggleReportMode">Switch Brief / Full Spider Report</button>
         </div>
+        <div id="batchSubmitStatus" style="margin-top:12px;"></div>
         <pre id="briefPreview" style="margin-top:14px;">Select or start a lab audit to generate a brief.</pre>
       </div>
     </section>
   </main>
 
+  <input id="hiddenPdfInput" type="file" accept="application/pdf,.pdf" class="hidden" />
   <div id="toast"></div>
 
   <script>
-    const state = { activeDir: null, manifest: null, analytics: null, reportMode: "brief", selectedPaperId: null };
+    const state = {
+      activeDir: null,
+      manifest: null,
+      analytics: null,
+      reportMode: "brief",
+      selectedPaperId: null,
+      pdfPage: 1,
+      uploadTargetPaperId: null,
+    };
 
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -275,7 +329,7 @@
       el.textContent = msg;
       el.style.display = "block";
       clearTimeout(toast._t);
-      toast._t = setTimeout(() => { el.style.display = "none"; }, 3200);
+      toast._t = setTimeout(() => { el.style.display = "none"; }, 3600);
     }
     function showError(msg) {
       const el = document.getElementById("errorBanner");
@@ -308,6 +362,40 @@
       const btn = e.target.closest(".tab");
       if (btn) switchTab(btn.dataset.tab);
     });
+
+    async function loadSettingsUi() {
+      try {
+        const s = await api("/api/settings");
+        document.getElementById("chkAutoSubmit").checked = Boolean(s.autoSubmitToPubBug);
+        document.getElementById("keyStatusText").textContent = s.hasPubBugApiKey
+          ? `Configured (${s.keySource}): ${s.maskedPubBugApiKey}`
+          : "No agent API key set (will use official PubBug preflight + 1-click Contribute handoff).";
+        const pill = document.getElementById("pubbugModePill");
+        pill.textContent = s.autoSubmitToPubBug
+          ? (s.hasPubBugApiKey ? "PubBug Auto-Publish: ON" : "PubBug Auto-Handoff: ON")
+          : "PubBug Sync: Manual";
+        pill.className = `pill ${s.autoSubmitToPubBug ? "accent" : ""}`;
+      } catch {}
+    }
+
+    document.getElementById("btnToggleSettings").onclick = () => {
+      document.getElementById("settingsPanel").classList.toggle("hidden");
+      loadSettingsUi();
+    };
+    document.getElementById("btnCloseSettings").onclick = () => {
+      document.getElementById("settingsPanel").classList.add("hidden");
+    };
+    document.getElementById("btnSaveSettings").onclick = async () => {
+      try {
+        const body = { autoSubmitToPubBug: document.getElementById("chkAutoSubmit").checked };
+        const keyVal = document.getElementById("inPubBugKey").value.trim();
+        if (keyVal) body.pubbugApiKey = keyVal;
+        await api("/api/settings", { method: "POST", body });
+        document.getElementById("inPubBugKey").value = "";
+        await loadSettingsUi();
+        toast("Saved PubBug submission settings.");
+      } catch (e) { showError(e.message); }
+    };
 
     async function loadHub() {
       const data = await api("/api/hub/labs");
@@ -384,7 +472,7 @@
       if (!m || !a) return;
       document.getElementById("papersKpis").innerHTML = [
         [a.overall.totalWorks, "Admitted Papers"],
-        [a.overall.oaCount, "Open-Access PDFs"],
+        [a.overall.oaCount, "Open-Access / Local PDFs"],
         [a.overall.auditedCount, "Locally Inspected"],
         [a.overall.verifiedDiscrepancyPapers, "Verified Discrepancies"],
         [a.overall.retractedCount + a.overall.correctionCount, "Retractions / Corrections"],
@@ -418,13 +506,15 @@
                   ${w.isRetracted ? `<span class="pill bad">Retracted</span> ` : ""}
                   ${w.hasCorrection ? `<span class="pill warn">Correction</span> ` : ""}
                   ${w.clearinghouseMatch ? `<span class="pill warn">PubBug Record</span> ` : ""}
-                  ${w.localPdfPath ? `<span class="pill ok">Local PDF</span> ` : w.oaPdfUrl ? `<span class="pill">OA Link</span> ` : `<span class="pill">Paywalled/No PDF</span> `}
+                  ${w.publishedUrl ? `<a class="pill ok" href="${esc(w.publishedUrl)}" target="_blank" rel="noreferrer">Published on PubBug ↗</a> ` : ""}
+                  ${w.localPdfPath ? `<span class="pill ok">Local PDF</span> ` : w.oaPdfUrl ? `<span class="pill">OA Link</span> ` : `<span class="pill">Paywalled</span> `}
                   ${(w.findings || []).length ? `<span class="pill bad">${w.findings.length} flag(s)</span>` : ""}
                 </td>
-                <td><span class="pill ${w.reviewStatus === "verified_discrepancy" ? "bad" : w.reviewStatus === "clean" ? "ok" : w.reviewStatus === "flagged_unverified" ? "warn" : ""}">${esc(w.reviewStatus)}</span></td>
+                <td><span class="pill ${w.reviewStatus === "verified_discrepancy" ? "bad" : w.reviewStatus === "published" || w.reviewStatus === "clean" ? "ok" : w.reviewStatus === "flagged_unverified" ? "warn" : ""}">${esc(w.reviewStatus)}</span></td>
                 <td>
                   <div class="row" style="gap:6px;">
                     <button class="btn sm" onclick="inspectPaper('${esc(w.id)}')">Inspect</button>
+                    <button class="btn sm" onclick="triggerUploadPdf('${esc(w.id)}')">Attach PDF</button>
                     <button class="btn sm danger" onclick="excludePaper('${esc(w.id)}')">Homonym</button>
                   </div>
                 </td>
@@ -445,8 +535,38 @@
         : `<p class="muted">No homonyms excluded yet.</p>`;
     }
 
+    window.triggerUploadPdf = (paperId) => {
+      state.uploadTargetPaperId = paperId;
+      document.getElementById("hiddenPdfInput").value = "";
+      document.getElementById("hiddenPdfInput").click();
+    };
+
+    document.getElementById("hiddenPdfInput").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !state.uploadTargetPaperId) return;
+      try {
+        toast(`Attaching ${file.name}...`);
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        const base64 = btoa(bin);
+        const res = await api("/api/paper/upload-pdf", {
+          method: "POST",
+          body: { paperId: state.uploadTargetPaperId, filename: file.name, base64 },
+        });
+        applyState(res);
+        toast(`Attached ${file.name} locally—ready to scan.`);
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
     window.inspectPaper = (id) => {
       state.selectedPaperId = id;
+      state.pdfPage = 1;
       renderFindingsTab();
       switchTab("findings");
     };
@@ -486,6 +606,7 @@
             <div class="row">
               <span class="pill bad">${esc(f.severity || "MEDIUM")}</span>
               <span class="pill">${esc(f.detector)}</span>
+              ${f.page ? `<button class="btn sm" onclick="jumpPdfPage(${Number(f.page)})">Jump to p.${Number(f.page)}</button>` : ""}
               <strong>${esc(f.studentGuide?.plainTitle || f.label)}</strong>
             </div>
             <p style="margin:8px 0 4px;"><strong>Detail:</strong> ${esc(f.label)} ${f.reported ? `· Reported: <code>${esc(f.reported)}</code>` : ""} ${f.computed ? `· Recomputed: <code>${esc(f.computed)}</code>` : ""}</p>
@@ -499,12 +620,33 @@
         `).join("")
         : `<p class="muted">No deterministic flags recorded yet. Click "Run Local PubBug Scan" if a local PDF is attached.</p>`;
 
+      const pdfViewerHtml = paper.localPdfPath
+        ? `
+          <div class="pdf-frame">
+            <div class="row" style="justify-content:center;margin-bottom:10px;">
+              <button class="btn sm" onclick="jumpPdfPage(${Math.max(1, state.pdfPage - 1)})">← Prev</button>
+              <span class="pill">Page ${state.pdfPage}</span>
+              <button class="btn sm" onclick="jumpPdfPage(${state.pdfPage + 1})">Next →</button>
+            </div>
+            <img id="pdfPageImg" src="/api/paper/page-image?paperId=${encodeURIComponent(paper.id)}&page=${state.pdfPage}" alt="Rendered PDF page ${state.pdfPage}" onerror="this.style.display='none';document.getElementById('pdfPageErr').style.display='block';" />
+            <p id="pdfPageErr" class="muted" style="display:none;margin-top:20px;">Page ${state.pdfPage} could not be rendered (may be past end of PDF).</p>
+          </div>
+        `
+        : `
+          <div class="pdf-frame" style="display:flex;flex-direction:column;justify-content:center;align-items:center;">
+            <p class="muted">No local PDF attached yet for side-by-side page inspection.</p>
+            <button class="btn sm primary" onclick="triggerUploadPdf('${esc(paper.id)}')">Attach Local PDF</button>
+          </div>
+        `;
+
       body.innerHTML = `
         <div class="row" style="margin-bottom:12px;">
           <div>
             <h3>${esc(paper.title)}</h3>
             <div class="muted">${esc(paper.venue || "—")} · ${esc(paper.year || "n.d.")} · DOI: <code>${esc(paper.doi || "none")}</code></div>
           </div>
+          <span class="spacer"></span>
+          ${paper.publishedUrl ? `<a class="btn sm ok" href="${esc(paper.publishedUrl)}" target="_blank" rel="noreferrer">View on PubBug ↗</a>` : ""}
         </div>
         <div class="grid-2" style="margin-bottom:14px;">
           <div>
@@ -523,7 +665,10 @@
           ${paper.oaPdfUrl ? `<a class="btn sm" href="${esc(paper.oaPdfUrl)}" target="_blank" rel="noreferrer">Open Publisher OA PDF</a>` : ""}
         </div>
         <div id="handoffBox"></div>
-        ${findingsHtml}
+        <div class="inspect-split">
+          <div>${findingsHtml}</div>
+          <div>${pdfViewerHtml}</div>
+        </div>
       `;
 
       document.getElementById("btnSaveReview").onclick = async () => {
@@ -537,10 +682,21 @@
             },
           });
           applyState(res);
-          toast("Saved verification status.");
+          if (res.autoSubmit?.recordUrl) {
+            toast(`Verified & auto-published to PubBug: ${res.autoSubmit.recordUrl}`);
+          } else if (res.autoSubmit?.contributeUrl) {
+            toast("Verified & passed PubBug preflight! Handoff link ready.");
+          } else {
+            toast("Saved verification status.");
+          }
         } catch (e) { showError(e.message); }
       };
     }
+
+    window.jumpPdfPage = (p) => {
+      state.pdfPage = Math.max(1, Number(p) || 1);
+      renderFindingsTab();
+    };
 
     async function loadBriefPreview() {
       if (!state.manifest) return;
@@ -550,7 +706,6 @@
       } catch (e) { showError(e.message); }
     }
 
-    // Event bindings
     document.getElementById("btnSeedAuthor").onclick = async () => {
       try {
         toast("Searching OpenAlex & ROR...");
@@ -624,10 +779,19 @@
 
     document.getElementById("btnFetchPdfs").onclick = async () => {
       try {
-        toast("Downloading open-access PDFs locally...");
+        toast("Downloading open-access PDFs (with Europe PMC fallback)...");
         const res = await api("/api/fetch-pdfs", { method: "POST", body: { limit: 15 } });
         applyState(res);
         toast(`Downloaded ${res.fetched.length} PDF(s).`);
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnScanAll").onclick = async () => {
+      try {
+        toast("Running local PubBug scan across all downloaded PDFs...");
+        const res = await api("/api/scan-all", { method: "POST", body: {} });
+        applyState(res);
+        toast(`Scanned ${res.scanned.length} PDF(s) (${res.errors.length} errors).`);
       } catch (e) { showError(e.message); }
     };
 
@@ -652,6 +816,38 @@
       } catch (e) { showError(e.message); }
     };
 
+    document.getElementById("btnSubmitPubBug").onclick = async () => {
+      const id = document.getElementById("selectInspectPaper").value;
+      if (!id) return;
+      try {
+        toast("Running live PubBug lookup + preflight + submission...");
+        const res = await api("/api/paper/submit-pubbug", { method: "POST", body: { paperId: id } });
+        applyState(res);
+        const r = res.result;
+        const box = document.getElementById("handoffBox");
+        if (r.status === "published") {
+          box.innerHTML = `<div class="banner ok"><strong>Published to PubBug!</strong> <a href="${esc(r.recordUrl)}" target="_blank" rel="noreferrer">${esc(r.recordUrl)} ↗</a></div>`;
+        } else if (r.status === "handoff_ready" || r.status === "offline_handoff") {
+          box.innerHTML = `<div class="banner"><strong>Passed PubBug preflight!</strong> ${esc(r.message || "")} <a href="${esc(r.contributeUrl)}" target="_blank" rel="noreferrer"><strong>Open Pre-Filled PubBug Draft ↗</strong></a></div>`;
+        } else if (r.status === "already_covered") {
+          box.innerHTML = `<div class="banner warn">${esc(r.message)}</div>`;
+        } else {
+          box.innerHTML = `<div class="banner warn"><strong>Submission blocked:</strong><ul class="checklist">${(r.blockers || []).map((b) => `<li>${esc(b)}</li>`).join("")}</ul></div>`;
+        }
+      } catch (e) { showError(e.message); }
+    };
+
+    document.getElementById("btnSubmitAllPubBug").onclick = async () => {
+      try {
+        toast("Submitting all verified discrepancies to PubBug...");
+        const res = await api("/api/submit-pubbug-all", { method: "POST", body: {} });
+        applyState(res);
+        document.getElementById("batchSubmitStatus").innerHTML = res.outcomes.length
+          ? `<div class="banner">${res.outcomes.map((o) => `<div><code>${esc(o.doi)}</code> — <strong>${esc(o.status)}</strong> ${o.recordUrl ? `<a href="${esc(o.recordUrl)}" target="_blank" rel="noreferrer">${esc(o.recordUrl)}</a>` : ""}</div>`).join("")}</div>`
+          : `<div class="banner warn">No papers currently marked <code>verified_discrepancy</code>.</div>`;
+      } catch (e) { showError(e.message); }
+    };
+
     document.getElementById("btnHandoff").onclick = async () => {
       const id = document.getElementById("selectInspectPaper").value;
       if (!id) return;
@@ -659,7 +855,7 @@
         const res = await api("/api/paper/handoff", { method: "POST", body: { paperId: id } });
         const box = document.getElementById("handoffBox");
         if (res.ready) {
-          box.innerHTML = `<div class="banner">Ready for PubBug review: <a href="${esc(res.contributeUrl)}" target="_blank" rel="noreferrer"><strong>Open Pre-Filled PubBug Contribute Draft ↗</strong></a></div>`;
+          box.innerHTML = `<div class="banner">Offline handoff link: <a href="${esc(res.contributeUrl)}" target="_blank" rel="noreferrer"><strong>Open Pre-Filled PubBug Contribute Draft ↗</strong></a></div>`;
         } else {
           box.innerHTML = `<div class="banner warn"><strong>Handoff gated:</strong><ul class="checklist">${res.blockers.map((b) => `<li>${esc(b)}</li>`).join("")}</ul></div>`;
         }
@@ -682,12 +878,13 @@
     document.getElementById("filterStatus").onchange = renderPapers;
     document.getElementById("selectInspectPaper").onchange = (e) => {
       state.selectedPaperId = e.target.value;
+      state.pdfPage = 1;
       renderFindingsTab();
     };
     document.getElementById("btnRefreshHub").onclick = loadHub;
 
-    // Initial boot
     (async () => {
+      await loadSettingsUi();
       await loadHub();
       const s = await api("/api/state");
       if (s.manifest) applyState(s);

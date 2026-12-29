@@ -38,3 +38,43 @@ jobs:
         run: npm run test:e2e
       - name: Repo hygiene check
         run: npm run hygiene
+
+  pubbug-seam-integration:
+    name: Live PubBug Engine Seam
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: audit-your-prof
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: dnncha/pubbug
+          ref: main
+          persist-credentials: false
+          path: pubbug
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - name: Locate pnpm store
+        id: pnpm-store
+        run: |
+          corepack enable
+          echo "path=$(corepack pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pubbug-pnpm-${{ runner.os }}-${{ hashFiles('pubbug/pnpm-lock.yaml') }}
+          restore-keys: |
+            pubbug-pnpm-${{ runner.os }}-
+      - name: Install PubBug dependencies
+        working-directory: pubbug
+        run: corepack pnpm install --frozen-lockfile
+      - name: Run full test suite against live PubBug CLI
+        working-directory: audit-your-prof
+        env:
+          PUBBUG_BIN: ${{ github.workspace }}/pubbug/bin/pubbug.mjs
+          PUBBUG_OFFLINE_ONLY: "1"
+          PUBBUG_REQUIRE_LIVE: "1"
+        run: npm test

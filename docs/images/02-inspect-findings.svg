@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420">
+  <rect width="920" height="420" rx="16" fill="#fafafa" stroke="#e4e4e7"/>
+  <rect width="920" height="52" rx="16" fill="#ffffff"/>
+  <rect y="36" width="920" height="16" fill="#ffffff"/>
+  <line x1="0" y1="52" x2="920" y2="52" stroke="#e4e4e7"/>
+  <rect x="20" y="13" width="26" height="26" rx="6" fill="#111827"/>
+  <text x="33" y="30" text-anchor="middle" fill="#fff" font-family="-apple-system,sans-serif" font-size="10" font-weight="800">AYP</text>
+  <text x="56" y="31" fill="#09090b" font-family="-apple-system,sans-serif" font-size="14" font-weight="700">Audit Your Prof</text>
+  <rect x="210" y="14" width="160" height="24" rx="7" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="290" y="30" text-anchor="middle" fill="#2563eb" font-family="-apple-system,sans-serif" font-size="11.5" font-weight="600">4. Inspect Findings</text>
+  <rect x="698" y="14" width="202" height="24" rx="12" fill="#dcfce7"/>
+  <text x="799" y="30" text-anchor="middle" fill="#15803d" font-family="-apple-system,sans-serif" font-size="11" font-weight="600">PubBug Preflight + Auto-Submit</text>
+
+  <!-- Left column: findings -->
+  <rect x="24" y="72" width="440" height="324" rx="12" fill="#ffffff" stroke="#e4e4e7"/>
+  <text x="42" y="102" fill="#09090b" font-family="-apple-system,sans-serif" font-size="15" font-weight="700">Predictive Early-Warning Models (2025)</text>
+  <rect x="42" y="114" width="66" height="20" rx="10" fill="#fee2e2"/>
+  <text x="75" y="128" text-anchor="middle" fill="#dc2626" font-family="-apple-system,sans-serif" font-size="10.5" font-weight="700">CRITICAL</text>
+  <rect x="116" y="114" width="76" height="20" rx="10" fill="#f4f4f5"/>
+  <text x="154" y="128" text-anchor="middle" fill="#52525b" font-family="-apple-system,sans-serif" font-size="10.5" font-weight="600">ml_metrics</text>
+  <rect x="200" y="114" width="76" height="20" rx="10" fill="#eff6ff"/>
+  <text x="238" y="128" text-anchor="middle" fill="#2563eb" font-family="-apple-system,sans-serif" font-size="10.5" font-weight="600">Jump p. 7</text>
+
+  <text x="42" y="156" fill="#09090b" font-family="-apple-system,sans-serif" font-size="13" font-weight="600">Accuracy = 97.0% exceeds [Sens 75.0%, Spec 82.0%]</text>
+  <text x="42" y="178" fill="#52525b" font-family="-apple-system,sans-serif" font-size="12">On any single binary test set, overall accuracy is a weighted</text>
+  <text x="42" y="194" fill="#52525b" font-family="-apple-system,sans-serif" font-size="12">average of sensitivity and specificity and cannot exceed 82.0%.</text>
+
+  <text x="42" y="224" fill="#09090b" font-family="-apple-system,sans-serif" font-size="12" font-weight="700">Check on the PDF before concluding:</text>
+  <text x="52" y="244" fill="#52525b" font-family="-apple-system,sans-serif" font-size="11.5">• Confirm row is a single test set, not k-fold averages</text>
+  <text x="52" y="262" fill="#52525b" font-family="-apple-system,sans-serif" font-size="11.5">• Check macro vs weighted averaging across classes</text>
+  <text x="52" y="280" fill="#52525b" font-family="-apple-system,sans-serif" font-size="11.5">• Visually verify column alignment on rendered PDF page</text>
+
+  <rect x="42" y="302" width="404" height="36" rx="8" fill="#dcfce7" stroke="#bbf7d0"/>
+  <text x="56" y="324" fill="#14532d" font-family="-apple-system,sans-serif" font-size="12" font-weight="600">✓ Passed live PubBug preflight_anti_fp → Submitted to pubbug.org</text>
+
+  <rect x="42" y="350" width="160" height="30" rx="8" fill="#15803d"/>
+  <text x="122" y="369" text-anchor="middle" fill="#ffffff" font-family="-apple-system,sans-serif" font-size="12" font-weight="600">Submit to PubBug</text>
+  <rect x="212" y="350" width="150" height="30" rx="8" fill="#ffffff" stroke="#e4e4e7"/>
+  <text x="287" y="369" text-anchor="middle" fill="#09090b" font-family="-apple-system,sans-serif" font-size="12" font-weight="600">Copy AI Prompt</text>
+
+  <!-- Right column: rendered PDF page preview -->
+  <rect x="484" y="72" width="412" height="324" rx="12" fill="#f4f4f5" stroke="#e4e4e7"/>
+  <text x="690" y="96" text-anchor="middle" fill="#52525b" font-family="-apple-system,sans-serif" font-size="12" font-weight="600">← Prev   Page 7 (Local PDF Render)   Next →</text>
+  <rect x="510" y="110" width="360" height="266" rx="6" fill="#ffffff" stroke="#d4d4d8"/>
+  <text x="530" y="138" fill="#09090b" font-family="Georgia,serif" font-size="12" font-weight="700">Table 2. Binary Retention Classification Results</text>
+  <line x1="530" y1="148" x2="850" y2="148" stroke="#09090b" stroke-width="1"/>
+  <text x="532" y="165" fill="#52525b" font-family="ui-monospace,monospace" font-size="10.5">Model         Acc(%)   Sens(%)   Spec(%)</text>
+  <line x1="530" y1="173" x2="850" y2="173" stroke="#d4d4d8"/>
+  <rect x="528" y="180" width="324" height="22" rx="4" fill="#fee2e2"/>
+  <text x="532" y="195" fill="#991b1b" font-family="ui-monospace,monospace" font-size="10.5" font-weight="700">RandomForest   97.0     75.0      82.0</text>
+  <text x="532" y="219" fill="#52525b" font-family="ui-monospace,monospace" font-size="10.5">LogReg         79.4     76.2      81.8</text>
+  <text x="532" y="241" fill="#52525b" font-family="ui-monospace,monospace" font-size="10.5">XGBoost        80.1     78.0      81.9</text>
+  <text x="530" y="284" fill="#71717a" font-family="Georgia,serif" font-size="11">Students in the mentoring cohort outperformed</text>
+  <rect x="528" y="292" width="290" height="18" rx="3" fill="#fef3c7"/>
+  <text x="530" y="305" fill="#78350f" font-family="Georgia,serif" font-size="11">controls, t(48) = 1.12, p = .012 (recomputed .268).</text>
+</svg>

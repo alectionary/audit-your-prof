@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { computeCohortAnalytics } from "../src/analytics.mjs";
 import { DEFAULT_PORT } from "../src/constants.mjs";
@@ -9,6 +9,7 @@ import { exportQueueBundle, generateSpiderReportMarkdown, generateStudentLabBrie
 import { getDefaultWorkspaceDir } from "../src/hub.mjs";
 import { loadManifest } from "../src/manifest.mjs";
 import {
+  attachLocalPdfToPaper,
   confirmSeedAuthors,
   expandTier1,
   expandTier2,
@@ -16,7 +17,10 @@ import {
   initFromAuthorSeed,
   initFromPaperSeed,
   runClearinghouseScreen,
+  scanAllDownloadedPapers,
   scanPaperWithPubBug,
+  submitAllVerifiedToPubBug,
+  submitVerifiedPaperToPubBug,
 } from "../src/orchestrator.mjs";
 import { buildPubBugHandoffForPaper } from "../src/pubbug-handoff.mjs";
 import { startUiServer } from "../src/server.mjs";
@@ -31,7 +35,9 @@ const USAGE = [
   "  audit-your-prof expand [--dir <dir>] [--tier2] [--top-coauthors <5>] [--max-works <100>] [--json]",
   "  audit-your-prof screen [--dir <dir>] [--json]",
   "  audit-your-prof fetch [--dir <dir>] [--limit <15>] [--json]",
-  "  audit-your-prof scan <doi|paper-id> [--dir <dir>] [--pubbug <path>] [--json]",
+  "  audit-your-prof attach-pdf <doi|paper-id> <file.pdf> [--dir <dir>] [--json]",
+  "  audit-your-prof scan [<doi|paper-id> | --all] [--only-unscanned] [--dir <dir>] [--pubbug <path>] [--json]",
+  "  audit-your-prof submit-pubbug [<doi|paper-id> | --all] [--dir <dir>] [--api-key <pb_ag_...>] [--allow-duplicate] [--json]",
   "  audit-your-prof status [--dir <dir>] [--json]",
   "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report] [--out <path>]",
   "  audit-your-prof handoff <doi|paper-id> [--dir <dir>] [--json]",
@@ -41,7 +47,7 @@ const USAGE = [
 
 const VALUE_FLAGS = new Set([
   "--name", "--affiliation", "--orcid", "--dir", "--port", "--workspace",
-  "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--out",
+  "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--out", "--api-key",
 ]);
 
 function getFlag(argv, name) {
@@ -161,17 +167,65 @@ export async function runCli(argv, { sourcesFactory = null, pubbugAdapter = null
     return 0;
   }
 
-  if (cmd === "scan") {
-    const target = pos[0];
-    if (!target) {
-      console.error("Provide a paper DOI or ID to scan.");
+  if (cmd === "attach-pdf") {
+    const [paperId, pdfFile] = pos;
+    if (!paperId || !pdfFile) {
+      console.error("Usage: audit-your-prof attach-pdf <doi|paper-id> <file.pdf> [--dir <dir>]");
       return 2;
     }
+    const buf = await readFile(resolve(pdfFile));
+    const out = await attachLocalPdfToPaper(dir, paperId, buf, basename(pdfFile));
+    if (jsonMode) console.log(JSON.stringify(out.saved, null, 2));
+    else console.log(`Attached ${out.saved.path} (${out.saved.bytes} bytes) to "${out.paper.title}".`);
+    return 0;
+  }
+
+  if (cmd === "scan") {
     const pubbugBin = getFlag(rest, "--pubbug") || "auto";
+    if (rest.includes("--all")) {
+      const out = await scanAllDownloadedPapers(dir, {
+        adapter: pubbugAdapter,
+        pubbugBin,
+        onlyUnscanned: rest.includes("--only-unscanned"),
+      });
+      if (jsonMode) console.log(JSON.stringify({ scanned: out.scanned, errors: out.errors }, null, 2));
+      else console.log(`Batch scan finished: ${out.scanned.length} paper(s) scanned (${out.errors.length} errors).`);
+      return 0;
+    }
+    const target = pos[0];
+    if (!target) {
+      console.error("Provide a paper DOI/ID or --all to scan downloaded PDFs.");
+      return 2;
+    }
     const out = await scanPaperWithPubBug(dir, target, { adapter: pubbugAdapter, pubbugBin });
     if (jsonMode) console.log(JSON.stringify(out, null, 2));
     else console.log(`Scanned "${out.paper.title}": ${out.findingsCount} deterministic flag(s).`);
     return 0;
+  }
+
+  if (cmd === "submit-pubbug") {
+    const apiKey = getFlag(rest, "--api-key") || "";
+    const allowDuplicate = rest.includes("--allow-duplicate");
+    if (rest.includes("--all") || pos.length === 0) {
+      const out = await submitAllVerifiedToPubBug(dir, { sources, apiKey, allowDuplicate });
+      if (jsonMode) console.log(JSON.stringify(out.outcomes, null, 2));
+      else {
+        console.log(`Processed ${out.outcomes.length} verified paper(s) for PubBug submission:`);
+        for (const o of out.outcomes) {
+          console.log(`  - ${o.doi}: ${o.status}${o.recordUrl ? ` -> ${o.recordUrl}` : o.contributeUrl ? ` -> ${o.contributeUrl}` : ""}`);
+        }
+      }
+      return 0;
+    }
+    const out = await submitVerifiedPaperToPubBug(dir, pos[0], { sources, apiKey, allowDuplicate });
+    if (jsonMode) console.log(JSON.stringify(out.result, null, 2));
+    else {
+      console.log(`PubBug submission [${out.result.status}] for ${out.result.doi}`);
+      if (out.result.recordUrl) console.log(`Published: ${out.result.recordUrl}`);
+      else if (out.result.contributeUrl) console.log(`Handoff URL: ${out.result.contributeUrl}`);
+      else if (out.result.blockers?.length) console.error("Blockers:\n- " + out.result.blockers.join("\n- "));
+    }
+    return out.result.status === "blocked" || out.result.status === "blocked_preflight" ? 2 : 0;
   }
 
   if (cmd === "status") {
