@@ -13,6 +13,7 @@ import {
   generateTweetSummary,
   generateTweetSummaryMarkdown,
 } from "../src/exporters.mjs";
+import { exportTweetInfographics } from "../src/infographics.mjs";
 import { getDefaultWorkspaceDir } from "../src/hub.mjs";
 import { loadManifest } from "../src/manifest.mjs";
 import {
@@ -48,7 +49,7 @@ const USAGE = [
   "  audit-your-prof scan [<doi|paper-id> | --all] [--only-unscanned] [--dir <dir>] [--pubbug <path>] [--json]",
   "  audit-your-prof submit-pubbug [<doi|paper-id> | --all] [--dir <dir>] [--api-key <pb_ag_...>] [--allow-duplicate] [--json]",
   "  audit-your-prof status [--dir <dir>] [--json]",
-  "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report|html|tweets] [--out <path>] [--json]",
+  "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report|html|tweets|infographics] [--out <path>] [--stage-uploads <dir>] [--no-png] [--json]",
   "  audit-your-prof handoff <doi|paper-id> [--dir <dir>] [--json]",
   "  audit-your-prof app [--port <4322>] [--workspace <dir>] [--open]",
   "  audit-your-prof ui [--dir <dir>] [--port <4322>] [--open]",
@@ -56,7 +57,7 @@ const USAGE = [
 
 const VALUE_FLAGS = new Set([
   "--name", "--affiliation", "--orcid", "--dir", "--port", "--workspace", "--paper",
-  "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--out", "--api-key", "--openalex-key",
+  "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--out", "--stage-uploads", "--api-key", "--openalex-key",
 ]);
 
 function getFlag(argv, name) {
@@ -309,6 +310,24 @@ export async function runCli(argv, { sourcesFactory = null, pubbugAdapter = null
         const md = generateTweetSummaryMarkdown(manifest);
         if (outPath) await writeFile(resolve(outPath), md, "utf8");
         else process.stdout.write(md);
+      }
+    } else if (format === "infographics") {
+      const targetDir = outPath ? resolve(outPath) : resolve(dir, "exports", "infographics");
+      const stageUploadsDir = getFlag(rest, "--stage-uploads") || "";
+      const renderPng = !rest.includes("--no-png");
+      const out = await exportTweetInfographics(manifest, targetDir, {
+        renderPng,
+        stageUploadsDir,
+      });
+      if (jsonMode) {
+        console.log(JSON.stringify(out, null, 2));
+      } else {
+        console.log(`Exported ${out.cards.length} infographic card(s) to ${out.outputDir}`);
+        for (const c of out.cards) {
+          console.log(
+            `  - Tweet ${c.targetTweetIndex}: ${c.pngRendered ? c.pngPath : `${c.htmlPath} (HTML only)`}${c.stagedUploadPath ? ` -> staged ${c.stagedUploadFilename}` : ""}`,
+          );
+        }
       }
     } else {
       const res = await exportQueueBundle(manifest, outPath || resolve(dir, "exports"));
