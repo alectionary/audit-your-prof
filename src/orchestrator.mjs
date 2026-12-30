@@ -487,11 +487,15 @@ export async function submitAllVerifiedToPubBug(
   return { manifest, outcomes };
 }
 
+export function isAutoSubmitEnabled(settings) {
+  const envDisabled =
+    process.env.AUDIT_YOUR_PROF_AUTO_SUBMIT === "0" || process.env.PUBBUG_AUTO_SUBMIT === "0";
+  return settings?.autoSubmitToPubBug !== undefined ? Boolean(settings.autoSubmitToPubBug) : !envDisabled;
+}
+
 export async function maybeAutoSubmitToPubBug(projectDir, paper, { sources, settingsPath, endpoint } = {}) {
   if (!paper || paper.reviewStatus !== "verified_discrepancy") return null;
   const settings = await loadSettings(settingsPath).catch(() => ({}));
-  const envAuto = process.env.AUDIT_YOUR_PROF_AUTO_SUBMIT === "1" || process.env.PUBBUG_AUTO_SUBMIT === "1";
-  const enabled = settings?.autoSubmitToPubBug !== undefined ? Boolean(settings.autoSubmitToPubBug) : envAuto;
-  if (!enabled) return null;
+  if (!isAutoSubmitEnabled(settings)) return null;
   return submitVerifiedPaperToPubBug(projectDir, paper.id, { sources, settingsPath, endpoint });
 }

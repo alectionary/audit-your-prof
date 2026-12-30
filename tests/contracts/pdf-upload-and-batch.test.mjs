@@ -176,6 +176,10 @@ test("attachLocalPdfToPaper, batch scanAllDownloadedPapers, and auto-submit on r
       }),
     });
 
+    const defaultSettings = await invokeHandler(handler, "GET", "/api/settings");
+    assert.equal(defaultSettings.status, 200);
+    assert.equal(defaultSettings.json().autoSubmitToPubBug, true);
+
     const saveSet = await invokeHandler(handler, "POST", "/api/settings", {
       pubbugApiKey: "pb_ag_demo_secret_1234",
       openalexApiKey: "oa_demo_secret_5678",

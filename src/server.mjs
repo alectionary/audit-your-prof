@@ -39,6 +39,7 @@ import {
   initFromAuthorSeed,
   initFromPaperSeed,
   inspectTweetSeed,
+  isAutoSubmitEnabled,
   maybeAutoSubmitToPubBug,
   runClearinghouseScreen,
   scanAllDownloadedPapers,
@@ -131,7 +132,7 @@ export function createAppHandler({
           aiBackends: detectAiBackends(),
           pubbugSubmission: {
             hasApiKey: keyPresent,
-            autoSubmitToPubBug: Boolean(settings?.autoSubmitToPubBug),
+            autoSubmitToPubBug: isAutoSubmitEnabled(settings),
           },
         });
         return;
@@ -145,7 +146,7 @@ export function createAppHandler({
         sendJson(res, 200, {
           hasPubBugApiKey: Boolean(effectiveKey),
           maskedPubBugApiKey: maskKey(effectiveKey),
-          autoSubmitToPubBug: Boolean(settings?.autoSubmitToPubBug),
+          autoSubmitToPubBug: isAutoSubmitEnabled(settings),
           keySource: process.env.PUBBUG_API_KEY ? "env" : settings?.pubbugApiKey ? "settings" : "none",
           hasOpenAlexApiKey: Boolean(effectiveOaKey),
           maskedOpenAlexApiKey: maskKey(effectiveOaKey),
@@ -179,7 +180,7 @@ export function createAppHandler({
           ok: true,
           hasPubBugApiKey: Boolean(effectiveKey),
           maskedPubBugApiKey: maskKey(effectiveKey),
-          autoSubmitToPubBug: Boolean(saved?.autoSubmitToPubBug),
+          autoSubmitToPubBug: isAutoSubmitEnabled(saved),
           hasOpenAlexApiKey: Boolean(effectiveOaKey),
           maskedOpenAlexApiKey: maskKey(effectiveOaKey),
         });
