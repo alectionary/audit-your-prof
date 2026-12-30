@@ -240,21 +240,28 @@ test("generateTweetSummary headlines seed paper CRITICAL/MEDIUM findings, summar
 
   const summary = generateTweetSummary(manifest);
   assert.equal(summary.headlineType, "seed_verified");
+  assert.equal(summary.caveats.plainEnglish, true);
+  assert.equal(summary.caveats.dedicatedCaveatTweet, true);
   assert.ok(summary.singlePost.chars <= 280, `Single post exceeded 280 chars: ${summary.singlePost.chars}`);
   assert.match(summary.singlePost.text, /10\.99999\/seed\.2025/);
-  assert.match(summary.singlePost.text, /CRITICAL/);
+  assert.match(summary.singlePost.text, /impossible accuracy score/i);
   assert.match(summary.singlePost.text, /pubbug\.org/i);
   assert.match(summary.singlePost.text, /not yet counter-checked by other models/i);
 
-  assert.ok(summary.thread.length >= 2);
+  assert.equal(summary.thread.length, 4, `Expected 4-tweet thread, got ${summary.thread.length}`);
   for (const tw of summary.thread) {
     assert.ok(tw.chars <= 280, `Thread tweet ${tw.index} exceeded 280 chars (${tw.chars}): ${tw.text}`);
   }
+  assert.match(summary.thread[0].text, /^1\/4 /);
   assert.match(summary.thread[0].text, /10\.99999\/seed\.2025/);
   assert.match(summary.thread[0].text, /pubbug\.org/i);
-  assert.match(summary.thread[0].text, /not yet counter-checked by other models/i);
-  assert.match(summary.thread[1].text, /T1/);
-  assert.match(summary.thread[1].text, /T2/);
+  assert.match(summary.thread[1].text, /^2\/4 /);
+  assert.match(summary.thread[1].text, /these authors' other open-access papers/i);
+  assert.match(summary.thread[2].text, /^3\/4 /);
+  assert.match(summary.thread[2].text, /original authors not involved/i);
+  assert.match(summary.thread[3].text, /^4\/4 /);
+  assert.match(summary.thread[3].text, /pubbug\.org/i);
+  assert.match(summary.thread[3].text, /not yet double-checked by humans or other models/i);
 
   const md = generateTweetSummaryMarkdown(manifest);
   assert.match(md, /Copy-and-Paste Tweet Drafts/);

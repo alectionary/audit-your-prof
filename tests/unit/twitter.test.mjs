@@ -151,3 +151,39 @@ test("TwitterSource.fetchTweet falls back to Twitter Syndication when FxTwitter 
   assert.equal(res.papers.length, 1);
   assert.equal(res.papers[0].doi, "10.99999/fallback.1");
 });
+
+test("TwitterSource.resolveTweetPapers resolves ScienceDirect PII URLs via CrossRef alternative-id", async () => {
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.startsWith("https://api.fxtwitter.com/")) {
+      return new Response(
+        JSON.stringify({
+          tweet: {
+            id: "1900000000000000333",
+            url: "https://x.com/auditor/status/1900000000000000333",
+            text: "Check https://www.sciencedirect.com/science/article/abs/pii/S0191886923002295",
+            author: { name: "Science Auditor", screen_name: "auditor" },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (u === "https://api.crossref.org/works?filter=alternative-id:S0191886923002295&rows=1") {
+      return new Response(
+        JSON.stringify({
+          message: { items: [{ DOI: "10.1016/j.paid.2023.112306" }] },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("blocked", { status: 403 });
+  };
+
+  const http = new PoliteHttpClient({ fetchImpl, rateLimits: { twitter: 100, crossref: 100, web: 100 }, retries: 0 });
+  const twitter = new TwitterSource(http);
+  const res = await twitter.resolveTweetPapers("https://x.com/auditor/status/1900000000000000333");
+
+  assert.equal(res.papers.length, 1);
+  assert.equal(res.papers[0].doi, "10.1016/j.paid.2023.112306");
+  assert.equal(res.unresolvedUrls.length, 0);
+});

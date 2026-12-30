@@ -542,6 +542,50 @@ export class TwitterSource {
   }
 
   /**
+   * Resolve an Elsevier / ScienceDirect PII URL via CrossRef filter=alternative-id:<PII>
+   * so bot-protected ScienceDirect pages still yield their exact canonical DOI.
+   */
+  async resolveScienceDirectPii(rawUrl, { foundIn = "landing_page" } = {}) {
+    const m = String(rawUrl || "").match(
+      /sciencedirect\.com\/science\/article\/(?:abs\/|p\/)?pii\/([A-Z0-9]{10,24})/i,
+    );
+    if (!m) return [];
+    const pii = m[1].toUpperCase();
+    const fetchImpl = this.http?.fetchImpl || globalThis.fetch;
+    if (typeof fetchImpl !== "function") return [];
+
+    if (typeof this.http?._pace === "function") {
+      await this.http._pace("crossref");
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const resp = await fetchImpl(
+        `https://api.crossref.org/works?filter=alternative-id:${encodeURIComponent(pii)}&rows=1`,
+        {
+          method: "GET",
+          headers: {
+            "User-Agent": this.http?.userAgent || "audit-your-prof/0.1.0",
+            Accept: "application/json",
+          },
+          signal: controller.signal,
+        },
+      );
+      clearTimeout(timer);
+      if (!resp.ok) return [];
+      const data = await resp.json().catch(() => null);
+      const rawDoi = data?.message?.items?.[0]?.DOI;
+      const doi = cleanDoiCandidate(rawDoi || "");
+      if (!doi) return [];
+      return [{ type: "doi", id: doi, doi, sourceUrl: rawUrl, foundIn }];
+    } catch {
+      clearTimeout(timer);
+      return [];
+    }
+  }
+
+  /**
    * Safely follow redirects for a public URL (e.g., t.co shortlink or publisher page)
    * and inspect both the final URL and HTML metadata tags for scholarly identifiers.
    */
@@ -552,6 +596,12 @@ export class TwitterSource {
       parsed = assertSafePublicUrl(clean);
     } catch {
       return { finalUrl: clean, papers: [] };
+    }
+
+    // Resolve ScienceDirect PII URLs directly via CrossRef alternative-id (avoids 403 scraping blocks)
+    const piiDirect = await this.resolveScienceDirectPii(clean, { foundIn });
+    if (piiDirect.length > 0) {
+      return { finalUrl: clean, papers: piiDirect };
     }
 
     // Skip obvious social/media hosts that aren't paper landing pages
@@ -596,6 +646,12 @@ export class TwitterSource {
       });
       if (fromFinalUrl.length > 0) {
         return { finalUrl, papers: fromFinalUrl };
+      }
+
+      // Check if a shortlink redirected to a ScienceDirect PII URL
+      const piiFinal = await this.resolveScienceDirectPii(finalUrl, { foundIn });
+      if (piiFinal.length > 0) {
+        return { finalUrl, papers: piiFinal };
       }
 
       const contentType = String(resp.headers?.get?.("content-type") || "").toLowerCase();

@@ -457,24 +457,41 @@ function formatSeverityCounts(counts) {
   return parts.join(", ");
 }
 
-function formatTopFindingDetail(item) {
+const PLAIN_FINDING_LABELS = {
+  statcheck: "mismatched p-value",
+  clinical_ci_p: "broken confidence interval",
+  grim: "impossible average for the sample size",
+  ml_metrics: "impossible accuracy score",
+  corr_matrix: "impossible correlation table",
+  impossible_metric_bound: "impossible statistical value",
+  duplicate_numeric_row: "copy-pasted numbers across rows",
+  table_arithmetic_check: "table arithmetic error",
+  manual_prose_sign_check: "result described backwards in the text",
+};
+
+function formatPlainFindingDetail(item) {
   if (!item?.topFinding) return "";
   const f = item.topFinding;
+  const det = String(f.detector || "").toLowerCase();
+  const baseLabel =
+    PLAIN_FINDING_LABELS[det] ||
+    (f.label ? f.label.slice(0, 1).toLowerCase() + f.label.slice(1) : "math error");
   const valPart =
-    f.reported && f.computed
+    f.reported && f.computed && f.reported.length + f.computed.length <= 36
       ? ` (${f.reported} vs ${f.computed})`
-      : f.reported
+      : f.reported && f.reported.length <= 24
         ? ` (${f.reported})`
         : "";
-  const pagePart = f.page ? ` p.${f.page}` : "";
-  return `${f.severity} ${f.label}${valPart}${pagePart}`;
+  return `${baseLabel}${valPart}`;
 }
 
 /**
- * Generate ready-to-paste Twitter/X summary drafts (single post <=280 chars + thread <=280 chars/tweet).
- * - Leads with any finding in the seed paper itself (especially CRITICAL / HIGH / MEDIUM).
- * - Summarizes CRITICAL / HIGH / MEDIUM issues in the broader spider web (Tier 1 vs Tier 2 cleanly split).
- * - Explicitly credits pubbug.org and states findings have NOT yet been counter-checked by other models.
+ * Generate plain-English, ready-to-paste Twitter/X summary drafts (single post <=280 chars + 4-tweet thread <=280 chars/tweet).
+ * - Written for general readers without dense statistical jargon.
+ * - Leads with any finding in the seed paper itself (1/4), then seed authors' other open-access papers (2/4),
+ *   then separate co-author papers where original authors were not involved (3/4), and finishes with a
+ *   dedicated Tweet 4 (4/4) crediting pubbug.org and clearly stating these are first-pass AI checks
+ *   not yet double-checked by humans or other models.
  */
 export function generateTweetSummary(manifest) {
   const stats = computeCohortAnalytics(manifest);
@@ -496,16 +513,19 @@ export function generateTweetSummary(manifest) {
   );
 
   const primarySeed = seedWorks[0] || null;
-  const seedRef = primarySeed?.doi || manifest.seed?.doi || redactOutboundText(manifest.title || "target paper");
+  const seedRef = primarySeed?.doi || manifest.seed?.doi || redactOutboundText(manifest.title || "this study");
   const targetLabel =
     manifest.confirmedAuthors?.[0]?.name ||
     manifest.query?.name ||
     redactOutboundText(manifest.title || "this author");
 
-  const attributionSuffix = "Checked via pubbug.org (not yet counter-checked by other models).";
-  const shortAttributionSuffix = "via pubbug.org — not yet counter-checked by other models.";
+  const relatedAudited = Math.max(stats.overall.auditedCount - seedWorks.length, 0);
+  const scopeLead =
+    relatedAudited > 0
+      ? `Checked ${seedRef} + ${relatedAudited} related papers using pubbug.org.`
+      : `Checked ${seedRef} using pubbug.org.`;
 
-  // Build Headline (prioritize seed paper CRITICAL/HIGH/MEDIUM finding first!)
+  // Build plain-English Headline (prioritize seed paper finding first)
   let headlineType = "clean";
   let headlineBody = "";
 
@@ -513,111 +533,88 @@ export function generateTweetSummary(manifest) {
     headlineType = "seed_verified";
     const top = seedVerified.items[0];
     const ref = top.doi || seedRef;
-    const more = seedVerified.items.length > 1 ? ` (+${seedVerified.items.length - 1} other seed paper)` : "";
-    headlineBody = `In ${ref}: ${formatTopFindingDetail(top)}${more}.`;
+    const more = seedVerified.items.length > 1 ? ` (+${seedVerified.items.length - 1} other main study)` : "";
+    headlineBody = `${scopeLead} The main study (${ref}) has a ${formatPlainFindingDetail(top)}${more}.`;
   } else if (seedFlagged.items.length > 0) {
     headlineType = "seed_flagged_unverified";
     const top = seedFlagged.items[0];
     const ref = top.doi || seedRef;
-    headlineBody = `Preliminary check on ${ref} flagged ${formatTopFindingDetail(top)} (pending manual PDF check).`;
+    headlineBody = `${scopeLead} Initial check on ${ref} flagged a ${formatPlainFindingDetail(top)} (pending manual PDF check).`;
   } else if (tier1Verified.items.length > 0) {
     headlineType = "tier1_verified";
     const top = tier1Verified.items[0];
-    const seedNote = primarySeed
-      ? `Seed paper (${primarySeed.doi || seedRef}) showed no verified flags; `
-      : "";
-    headlineBody = `${seedNote}In ${targetLabel}'s papers: ${formatTopFindingDetail(top)} (${top.doi || "Tier 1"}).`;
+    headlineBody = `${scopeLead} The main study checked out clean, but ${targetLabel}'s paper (${top.doi || "related paper"}) has a ${formatPlainFindingDetail(top)}.`;
   } else if (tier2Verified.items.length > 0) {
     headlineType = "tier2_verified";
     const top = tier2Verified.items[0];
-    headlineBody = `Target papers clean so far; 1-hop co-author paper (${top.doi || "Tier 2"}) had ${formatTopFindingDetail(top)}.`;
+    headlineBody = `${scopeLead} The main authors' papers checked out clean so far; a separate co-author paper (${top.doi || "related paper"}) has a ${formatPlainFindingDetail(top)}.`;
   } else if (allFlagged.items.length > 0) {
     headlineType = "spider_flagged_unverified";
     const top = allFlagged.items[0];
-    headlineBody = `Initial spider on ${targetLabel} flagged ${allFlagged.items.length} paper(s) (top: ${formatTopFindingDetail(top)}) pending manual PDF check.`;
+    headlineBody = `${scopeLead} Initial scan flagged ${allFlagged.items.length} paper(s) (top: ${formatPlainFindingDetail(top)}), awaiting manual PDF check.`;
   } else {
     headlineType = "clean";
-    headlineBody = `Checked ${stats.overall.auditedCount} paper(s) for ${primarySeed?.doi || targetLabel}: 0 verified statistical/arithmetic discrepancies in audited OA PDFs.`;
+    headlineBody = `Checked ${stats.overall.auditedCount} open-access paper(s) around ${primarySeed?.doi || targetLabel} using pubbug.org: 0 verified math or table errors found.`;
   }
 
-  // Broader spider web summary clause (CRITICAL / HIGH / MEDIUM)
-  const webParts = [];
+  const compactWebBits = [];
   if (tier1Verified.items.length > 0) {
-    const sevStr = formatSeverityCounts(tier1Verified.counts);
-    webParts.push(
-      `Author's other papers (T1): ${tier1Verified.items.length}/${Math.max(stats.seedAndTier1.auditedCount - seedWorks.filter((w) => w.reviewStatus !== "unaudited").length, tier1Verified.items.length)} audited w/ verified issues (${sevStr})`,
-    );
+    compactWebBits.push(`${tier1Verified.items.length} more by these authors`);
   }
   if (tier2Verified.items.length > 0) {
-    const sevStr = formatSeverityCounts(tier2Verified.counts);
-    webParts.push(
-      `Co-author ring (T2, excl. author): ${tier2Verified.items.length}/${Math.max(stats.tier2.auditedCount, tier2Verified.items.length)} audited (${sevStr})`,
-    );
+    compactWebBits.push(`${tier2Verified.items.length} separate co-author paper(s)`);
   }
-  const hasBroaderSpider = tier1Works.length > 0 || tier2Works.length > 0;
   const compactWeb =
-    tier1Verified.items.length > 0 || tier2Verified.items.length > 0
-      ? `Spider: ${[
-          tier1Verified.items.length > 0
-            ? `T1 ${tier1Verified.items.length} paper(s) (${formatSeverityCounts(tier1Verified.counts)})`
-            : "",
-          tier2Verified.items.length > 0
-            ? `T2 co-authors ${tier2Verified.items.length} (${formatSeverityCounts(tier2Verified.counts)})`
-            : "",
-        ]
-          .filter(Boolean)
-          .join("; ")}.`
-      : hasBroaderSpider && stats.overall.auditedCount > seedWorks.length
-        ? `Broader spider: ${stats.overall.auditedCount} audited across ${stats.overall.totalWorks} disambiguated DOIs.`
-        : "";
+    compactWebBits.length > 0 ? `Also found math errors in ${compactWebBits.join(" & ")}.` : "";
 
   // Single copy-and-paste tweet (<= 280 chars)
   const singleCore = [headlineBody, compactWeb].filter(Boolean).join(" ");
-  const singlePost = fitTweetWithSuffix(singleCore, shortAttributionSuffix, TWEET_MAX_CHARS);
+  const singlePost = fitTweetWithSuffix(
+    singleCore,
+    "Not yet counter-checked by other models.",
+    TWEET_MAX_CHARS,
+  );
 
-  // Thread (2–3 tweets, each <= 280 chars)
+  // Plain-English 4-tweet thread (1/4 seed, 2/4 author's other papers, 3/4 co-authors' separate papers, 4/4 pubbug.org credit + caveat)
   const rawThread = [];
   rawThread.push({
     body: headlineBody,
-    suffix: attributionSuffix,
+    suffix: "",
   });
 
-  if (hasBroaderSpider || tier1Verified.items.length > 0 || tier2Verified.items.length > 0 || allFlagged.items.length > 0) {
-    const spiderLines = [];
-    if (webParts.length > 0) {
-      spiderLines.push(`Broader spider: ${webParts.join(". ")}.`);
+  if (tier1Works.length > 0 || tier1Verified.items.length > 0 || allFlagged.items.length > 0) {
+    let t2Body = "";
+    if (tier1Verified.items.length > 0) {
+      const top1 = tier1Verified.items[0];
+      t2Body = `Across these authors' other open-access papers, ${tier1Verified.items.length} had clear reporting or math errors (e.g., ${formatPlainFindingDetail(top1)} in ${top1.doi || "a related paper"}).`;
     } else if (allFlagged.items.length > 0) {
-      spiderLines.push(
-        `Broader spider: ${allFlagged.items.length} paper(s) have unverified automated flags awaiting manual PDF verification (${formatSeverityCounts(allFlagged.counts)}).`,
-      );
+      t2Body = `Across these authors' other papers, ${allFlagged.items.length} had automated flags awaiting manual PDF checks (${formatSeverityCounts(allFlagged.counts)}).`;
     } else {
-      spiderLines.push(
-        `Broader spider: ${stats.seedAndTier1.auditedCount}/${stats.seedAndTier1.totalWorks} target-author DOIs & ${stats.tier2.auditedCount}/${stats.tier2.totalWorks} co-author DOIs audited with 0 verified discrepancies.`,
-      );
+      t2Body = `Across ${tier1Works.length} other paper(s) by these same authors, 0 verified math or table errors turned up in the open-access full texts checked.`;
     }
-    const notable = [...tier1Verified.items, ...tier2Verified.items].find(
-      (it) => it.doi && it.doi !== seedVerified.items[0]?.doi,
-    );
-    if (notable) {
-      spiderLines.push(`Notable (${notable.tier.toUpperCase()} ${notable.doi}): ${formatTopFindingDetail(notable)}.`);
-    }
-    rawThread.push({
-      body: spiderLines.join(" "),
-      suffix: "",
-    });
+    rawThread.push({ body: t2Body, suffix: "" });
   }
 
-  const wf = stats.coverageWaterfall;
+  if (tier2Works.length > 0 || tier2Verified.items.length > 0) {
+    let t3Body = "";
+    if (tier2Verified.items.length > 0) {
+      const top2 = tier2Verified.items[0];
+      t3Body = `Separately, in papers by their frequent co-authors (original authors not involved), ${tier2Verified.items.length} had math errors—including a ${formatPlainFindingDetail(top2)} in ${top2.doi || "one paper"}.`;
+    } else {
+      t3Body = `Separately, across ${tier2Works.length} paper(s) by their frequent co-authors (original authors not involved), 0 verified errors were found in audited open-access papers.`;
+    }
+    rawThread.push({ body: t3Body, suffix: "" });
+  }
+
   const publishedLink = works.find((w) => w.publishedUrl)?.publishedUrl || "";
-  const coverageBits = [
-    `Coverage: ${wf.auditedCount}/${wf.actualArticlesTotal || wf.totalAdmitted} articles audited`,
-    stats.excludedHomonymsCount > 0 ? `${stats.excludedHomonymsCount} homonym(s) excluded` : "",
-    wf.counts.paywalled_closed_articles > 0 ? `${wf.counts.paywalled_closed_articles} paywalled` : "",
-  ].filter(Boolean);
-  const closingPrefix = `${coverageBits.join(", ")}.${publishedLink ? ` Record: ${publishedLink}` : ""}`;
+  const closingBody =
+    `All of this was found using pubbug.org, an open-source tool for spotting math & table errors in papers.${publishedLink ? ` Record: ${publishedLink}` : ""}`;
+  const closingCaveat = publishedLink
+    ? "Important caveat: these flags are first-pass AI checks—not yet double-checked by humans or other models."
+    : "Important caveat: these flags are first-pass AI checks—not yet double-checked by humans or other models, and not yet posted publicly.";
   rawThread.push({
-    body: closingPrefix,
-    suffix: "Deterministic checks via pubbug.org; not yet counter-checked by other models.",
+    body: closingBody,
+    suffix: closingCaveat,
   });
 
   const totalTweets = rawThread.length;
@@ -647,6 +644,8 @@ export function generateTweetSummary(manifest) {
     caveats: {
       creditsPubBug: true,
       explicitNotCounterChecked: true,
+      plainEnglish: true,
+      dedicatedCaveatTweet: true,
     },
   };
 }
