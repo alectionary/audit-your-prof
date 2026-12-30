@@ -2,20 +2,22 @@
 name: audit-your-prof
 description: >-
   Run a zero-homonym, local-first literature audit starting from a professor's
-  name + university or a seed paper DOI/URL using Audit Your Prof and PubBug.
-  Disambiguates OpenAlex/CrossRef/ORCID/ROR identities, expands Tier-1 author
-  works and optional Tier-2 lab co-authors, screens DOIs against the live
-  PubBug clearinghouse, runs local deterministic scans, and exports a neutral
-  Due-Diligence Brief, Spider Report, and compact HTML summary table.
+  name + university, a seed paper DOI/URL, or a Twitter/X tweet URL using Audit
+  Your Prof and PubBug. Disambiguates OpenAlex/CrossRef/ORCID/ROR identities,
+  expands Tier-1 author works and optional Tier-2 lab co-authors, screens DOIs
+  against the live PubBug clearinghouse, runs local deterministic scans, and
+  exports a neutral Due-Diligence Brief, Spider Report, and compact HTML summary
+  table.
 ---
 
 # Audit Your Prof Skill
 
 ## Workflow
 
-1. **Seed from Professor + University or Paper DOI/URL:**
+1. **Seed from Professor + University, Paper DOI/URL, or Twitter/X Tweet URL:**
    - Professor mode: `node bin/audit-your-prof.mjs lookup --name "<Name>" --affiliation "<University>" --dir <outDir>`
-   - Paper mode: `node bin/audit-your-prof.mjs seed <DOI_OR_URL> --dir <outDir>`
+   - Paper or Tweet mode: `node bin/audit-your-prof.mjs seed <DOI_OR_URL_OR_TWEET_URL> --dir <outDir>`
+   - Multi-paper Tweet preview/selection: `node bin/audit-your-prof.mjs tweet <TWEET_URL> --inspect-only` (and optional `--paper <1|2|DOI>` to seed a single paper from a multi-paper tweet).
 2. **Confirm Exact Researcher Identity (Zero-Homonym Gate):**
    - Inspect candidate OpenAlex profiles, ORCIDs, sample titles, and false-merge warnings.
    - Confirm only verified IDs: `node bin/audit-your-prof.mjs confirm <A...> --dir <outDir>`

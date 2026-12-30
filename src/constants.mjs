@@ -20,7 +20,7 @@ export const VALID_REVIEW_STATUSES = [
 
 export const VALID_TIERS = ["seed", "tier1", "tier2", "needs_verification", "excluded_homonym"];
 
-export const VALID_SEED_MODES = ["paper", "author"];
+export const VALID_SEED_MODES = ["paper", "author", "tweet"];
 
 export const RATE_LIMITS_RPS = {
   openalex: 5.0,
@@ -30,6 +30,8 @@ export const RATE_LIMITS_RPS = {
   ror: 4.0,
   pubbug: 2.0,
   pdf: 2.0,
+  twitter: 1.5,
+  web: 2.0,
 };
 
 export const DEFAULT_LIMITS = {

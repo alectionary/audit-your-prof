@@ -214,7 +214,13 @@ export function generateSpiderReportMarkdown(manifest) {
     "",
     `- **Generated UTC:** \`${new Date().toISOString()}\``,
     `- **Seed Mode:** \`${manifest.mode}\``,
+    manifest.seed?.tweet?.url
+      ? `- **Seed Tweet:** ${manifest.seed.tweet.url}${manifest.seed.tweet.authorHandle ? ` (@${manifest.seed.tweet.authorHandle})` : ""}`
+      : null,
     manifest.seed?.doi ? `- **Seed DOI:** \`${manifest.seed.doi}\` (${manifest.seed.title || ""})` : null,
+    manifest.seed?.additionalSeeds?.length
+      ? `- **Additional Seed DOIs (from tweet):** ${manifest.seed.additionalSeeds.map((s) => `\`${s.doi || s.openalexId}\``).join(", ")}`
+      : null,
     manifest.query?.name ? `- **Query:** ${manifest.query.name}${manifest.query.affiliation ? ` · ${manifest.query.affiliation}` : ""}` : null,
     `- **Disambiguated Scope:** **${stats.overall.totalWorks} admitted works** (${stats.seedAndTier1.totalWorks} authored by target researcher(s) [Seed + Tier 1], ${tier2.length} Tier-2 co-author ring only [excl. target researcher(s)], ${stats.overall.oaCount} OA, ${needsVer.length} deferred for page-1 verification, **${homonyms.length} homonyms excluded**).`,
     `- **PubBug Clearinghouse:** ${manifest.clearinghouse?.status === "ok" ? `${manifest.clearinghouse.matchedCount} / ${manifest.clearinghouse.screenedCount} matched` : "not run / unavailable"} (*absence of a clearinghouse record is NOT a clean bill of health*).`,
@@ -306,6 +312,9 @@ export function generateStudentLabBriefMarkdown(manifest) {
     `*Generated locally with [Audit Your Prof](https://audityourprof.org) (powered by [PubBug](https://pubbug.org)) on ${new Date().toISOString().slice(0, 10)}.*`,
     "",
     "## Snapshot",
+    manifest.seed?.tweet?.url
+      ? `- **Source tweet:** ${manifest.seed.tweet.url}${manifest.seed.tweet.authorHandle ? ` (@${manifest.seed.tweet.authorHandle})` : ""}`
+      : null,
     `- **Disambiguated papers in scope:** ${stats.overall.totalWorks} (${stats.seedAndTier1.totalWorks} authored by target researcher(s) [Seed + Tier 1], ${stats.tier2.totalWorks} in Tier-2 co-author ring without target researcher(s))`,
     `- **Homonyms safely excluded:** ${stats.excludedHomonymsCount} (preventing false attribution from researchers with similar names)`,
     `- **Coverage waterfall:** ${wf.auditedCount} audited (${fmtPct(wf.articleAuditedPct)} of ${wf.actualArticlesTotal} actual articles) · ${wf.counts.books_and_chapters} books/chapters · ${wf.counts.non_paper_stubs} non-paper stubs · ${wf.counts.paywalled_closed_articles} closed paywalled articles · ${wf.counts.oa_blocked_or_failed} OA blocked/failed · ${wf.counts.oa_pending_fetch} OA pending`,
@@ -318,7 +327,7 @@ export function generateStudentLabBriefMarkdown(manifest) {
     "- **Automated flags are starting points, not verdicts.** Rounding, one-tailed tests, multiple-testing corrections, or PDF text-extraction shifts can trigger flags on completely valid work.",
     "- **Zero flags is not a clean bill of health.** Deterministic checks cannot inspect paywalled PDFs, raw lab notebooks, or unpublished data.",
     "- **Use this alongside normal due diligence:** Read the lab's key papers, check open code/data availability, and talk to current and former grad students.",
-  ];
+  ].filter((x) => x !== null);
 
   if (retracted.length > 0) {
     lines.push("", "## Papers with Retraction or Correction Metadata");

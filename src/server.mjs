@@ -36,6 +36,7 @@ import {
   fetchOpenAccessPdfs,
   initFromAuthorSeed,
   initFromPaperSeed,
+  inspectTweetSeed,
   maybeAutoSubmitToPubBug,
   runClearinghouseScreen,
   scanAllDownloadedPapers,
@@ -47,6 +48,7 @@ import { PubBugAdapter } from "./pubbug-adapter.mjs";
 import { buildPubBugHandoffForPaper } from "./pubbug-handoff.mjs";
 import { normalizeDoi } from "./rate-limit.mjs";
 import { renderPdfPageToPng } from "./sources/pdf-fetcher.mjs";
+import { parseTweetUrl } from "./sources/twitter.mjs";
 
 const UI_HTML_PATH = join(dirname(fileURLToPath(import.meta.url)), "..", "ui", "index.html");
 
@@ -230,11 +232,30 @@ export function createAppHandler({
         return;
       }
 
+      if (req.method === "POST" && path === "/api/seed/tweet/preview") {
+        const body = await readJsonBody(req);
+        const input = String(body.input || body.url || "").trim();
+        if (!input) {
+          sendJson(res, 400, { error: "Provide a Twitter/X tweet URL to inspect." });
+          return;
+        }
+        const preview = await inspectTweetSeed(input, { sources: getSources(workspaceDir) });
+        sendJson(res, 200, preview);
+        return;
+      }
+
       if (req.method === "POST" && path === "/api/seed/paper") {
         const body = await readJsonBody(req);
-        const slug = slugifyLabName(body.input || "paper-audit", "paper-audit");
+        const tweetParsed = parseTweetUrl(body.input || "");
+        const slugBase = tweetParsed
+          ? `tweet-${tweetParsed.handle || "post"}-${tweetParsed.id}`
+          : body.input || "paper-audit";
+        const slug = slugifyLabName(slugBase, "paper-audit");
         const dest = uniqueLabDir(workspaceDir, slug);
-        const out = await initFromPaperSeed(dest, body.input, { sources: getSources(dest) });
+        const out = await initFromPaperSeed(dest, body.input, {
+          sources: getSources(dest),
+          selectedPaper: body.selectedPaper || null,
+        });
         activeDir = dest;
         sendJson(res, 200, { activeDir, manifest: out.manifest, analytics: computeCohortAnalytics(out.manifest) });
         return;

@@ -120,6 +120,33 @@ export class OpenAlexSource {
     return extractOpenAlexWork(raw);
   }
 
+  async getWorkByPmid(pmid) {
+    const digits = String(pmid || "").replace(/\D+/g, "");
+    if (!digits) return null;
+    const url = new URL(`${OPENALEX_BASE}/works/pmid:${encodeURIComponent(digits)}`);
+    const raw = await this.http.request("openalex", withApiKey(url, this.apiKey));
+    return extractOpenAlexWork(raw);
+  }
+
+  async getWorkByPmcid(pmcid) {
+    const cleaned = String(pmcid || "").trim().toUpperCase();
+    const match = cleaned.match(/PMC\d+/);
+    if (!match) return null;
+    const url = new URL(`${OPENALEX_BASE}/works/pmcid:${encodeURIComponent(match[0])}`);
+    const raw = await this.http.request("openalex", withApiKey(url, this.apiKey));
+    return extractOpenAlexWork(raw);
+  }
+
+  async searchWorksByTitle(title, { perPage = 5 } = {}) {
+    const q = String(title || "").trim();
+    if (!q) return [];
+    const url = new URL(`${OPENALEX_BASE}/works`);
+    url.searchParams.set("search", q);
+    url.searchParams.set("per-page", String(perPage));
+    const raw = await this.http.request("openalex", withApiKey(url, this.apiKey));
+    return (raw?.results || []).map(extractOpenAlexWork).filter(Boolean);
+  }
+
   async resolveAuthors(name, { perPage = 10 } = {}) {
     const q = String(name || "").trim();
     if (!q) return [];

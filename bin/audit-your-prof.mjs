@@ -21,6 +21,7 @@ import {
   fetchOpenAccessPdfs,
   initFromAuthorSeed,
   initFromPaperSeed,
+  inspectTweetSeed,
   runClearinghouseScreen,
   scanAllDownloadedPapers,
   scanPaperWithPubBug,
@@ -35,7 +36,8 @@ const USAGE = [
   "",
   "Usage:",
   "  audit-your-prof lookup --name <name> [--affiliation <uni>] [--orcid <id>] [--dir <dir>] [--json]",
-  "  audit-your-prof seed <doi|url> [--dir <dir>] [--json]",
+  "  audit-your-prof seed <doi|url|tweet-url> [--paper <index|doi>] [--dir <dir>] [--json]",
+  "  audit-your-prof tweet <tweet-url> [--inspect-only] [--paper <index|doi>] [--dir <dir>] [--json]",
   "  audit-your-prof confirm <author-id...> [--dir <dir>] [--json]",
   "  audit-your-prof expand [--dir <dir>] [--tier2] [--top-coauthors <5>] [--max-works <100>] [--json]",
   "  audit-your-prof screen [--dir <dir>] [--json]",
@@ -51,7 +53,7 @@ const USAGE = [
 ].join("\n");
 
 const VALUE_FLAGS = new Set([
-  "--name", "--affiliation", "--orcid", "--dir", "--port", "--workspace",
+  "--name", "--affiliation", "--orcid", "--dir", "--port", "--workspace", "--paper",
   "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--out", "--api-key", "--openalex-key",
 ]);
 
@@ -111,17 +113,45 @@ export async function runCli(argv, { sourcesFactory = null, pubbugAdapter = null
     return 0;
   }
 
-  if (cmd === "seed") {
+  if (cmd === "seed" || cmd === "tweet") {
     const input = pos[0] || "";
     if (!input) {
-      console.error("Provide a paper DOI or URL.");
+      console.error(cmd === "tweet" ? "Provide a Twitter/X tweet URL." : "Provide a paper DOI, URL, or Twitter/X tweet URL.");
       return 2;
     }
-    const res = await initFromPaperSeed(dir, input, { sources });
+    if (cmd === "tweet" && rest.includes("--inspect-only")) {
+      const preview = await inspectTweetSeed(input, { sources });
+      if (jsonMode) {
+        console.log(JSON.stringify(preview, null, 2));
+      } else {
+        console.log(`Tweet: ${preview.tweet.url} (@${preview.tweet.authorHandle || "unknown"})`);
+        console.log(`Extracted ${preview.papers.length} paper reference(s):`);
+        preview.papers.forEach((p, idx) => {
+          console.log(`  ${idx + 1}. ${p.doi || `${p.type}:${p.id}`} [${p.foundIn}]${p.sourceUrl ? ` (${p.sourceUrl})` : ""}`);
+        });
+        if (preview.mediaUrls.length > 0) {
+          console.log(`Attached media images: ${preview.mediaUrls.length}`);
+        }
+        if (preview.unresolvedUrls.length > 0) {
+          console.log(`Unresolved URLs: ${preview.unresolvedUrls.join(", ")}`);
+        }
+      }
+      return 0;
+    }
+    const selectedPaper = getFlag(rest, "--paper") || null;
+    const res = await initFromPaperSeed(dir, input, { sources, selectedPaper });
     if (jsonMode) {
       console.log(JSON.stringify(res.manifest, null, 2));
     } else {
-      console.log(`Seeded "${res.manifest.seed.title}" (${res.manifest.seed.doi}) in ${dir}`);
+      const seedCount = (res.manifest.works || []).filter((w) => w.tier === "seed").length;
+      if (res.manifest.seed?.tweet?.url) {
+        console.log(`Resolved tweet ${res.manifest.seed.tweet.url} (@${res.manifest.seed.tweet.authorHandle || "unknown"}) -> ${seedCount} seed paper(s) in ${dir}`);
+        for (const w of (res.manifest.works || []).filter((x) => x.tier === "seed")) {
+          console.log(`  - "${w.title}" (${w.doi || w.openalexId})`);
+        }
+      } else {
+        console.log(`Seeded "${res.manifest.seed.title}" (${res.manifest.seed.doi}) in ${dir}`);
+      }
       console.log(`Confirmed ${res.manifest.confirmedAuthors.length}/${res.manifest.candidateAuthors.length} seed author(s).`);
     }
     return 0;

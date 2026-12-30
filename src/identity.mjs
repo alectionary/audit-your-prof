@@ -4,6 +4,10 @@ import {
   normalizeOrcid,
   shortOpenAlexId,
 } from "./rate-limit.mjs";
+import {
+  extractPaperIdentifiersFromString,
+  isTweetUrl,
+} from "./sources/twitter.mjs";
 
 const STOP_WORDS = new Set([
   "of", "the", "and", "for", "in", "at", "de", "la", "du", "des", "university",
@@ -129,95 +133,282 @@ export function matchAffiliationStrings(candidateStrings, targetAffiliations, ta
   return { matched: false, detail: "" };
 }
 
-/**
- * Resolve a paper seed (DOI, URL, or title/DOI string) across OpenAlex + CrossRef,
- * then inspect each seed author's OpenAlex profile for false merges and split IDs.
- */
-export async function resolvePaperSeed(input, { openalex, crossref, zenodo } = {}) {
-  const raw = String(input || "").trim();
-  const doi = extractDoiFromTextOrUrl(raw);
-  if (!doi) {
-    throw new Error(
-      "Could not extract a DOI from the paper input. Paste a DOI (e.g. 10.1038/...) or a publisher/journal URL containing a DOI.",
-    );
-  }
-
-  const [oaWork, crWork] = await Promise.all([
-    openalex ? openalex.getWorkByDoi(doi).catch(() => null) : null,
-    crossref ? crossref.getWorkByDoi(doi).catch(() => null) : null,
-  ]);
-
+async function resolveSinglePaperReference(ref, { openalex, crossref, zenodo } = {}) {
+  let oaWork = null;
+  let crWork = null;
   let zenodoRec = null;
-  if (zenodo && /zenodo\./i.test(doi)) {
-    zenodoRec = await zenodo.getRecord(doi).catch(() => null);
+
+  if (ref.doi) {
+    const [oa, cr] = await Promise.all([
+      openalex ? openalex.getWorkByDoi(ref.doi).catch(() => null) : null,
+      crossref ? crossref.getWorkByDoi(ref.doi).catch(() => null) : null,
+    ]);
+    oaWork = oa;
+    crWork = cr;
+    if (zenodo && /zenodo\./i.test(ref.doi)) {
+      zenodoRec = await zenodo.getRecord(ref.doi).catch(() => null);
+    }
+  } else if (ref.pmid && openalex?.getWorkByPmid) {
+    oaWork = await openalex.getWorkByPmid(ref.pmid).catch(() => null);
+    if (oaWork?.doi && crossref) {
+      crWork = await crossref.getWorkByDoi(oaWork.doi).catch(() => null);
+    }
+  } else if (ref.pmcid && openalex?.getWorkByPmcid) {
+    oaWork = await openalex.getWorkByPmcid(ref.pmcid).catch(() => null);
+    if (oaWork?.doi && crossref) {
+      crWork = await crossref.getWorkByDoi(oaWork.doi).catch(() => null);
+    }
   }
 
-  if (!oaWork && !crWork && !zenodoRec) {
-    throw new Error(`No OpenAlex, CrossRef, or Zenodo record found for DOI ${doi}.`);
+  if (!oaWork && !crWork && !zenodoRec) return null;
+  const merged = mergeWorkRecords(oaWork, crWork, zenodoRec);
+  if (merged) {
+    merged.seedSourceUrl = ref.sourceUrl || "";
+    merged.seedFoundIn = ref.foundIn || "input";
   }
+  return merged;
+}
 
-  const baseWork = mergeWorkRecords(oaWork, crWork, zenodoRec);
-  const rawAuthorIds = (baseWork.authorships || []).map((a) => a.authorId).filter(Boolean);
-  const profiles = openalex && rawAuthorIds.length > 0
-    ? await openalex.getAuthorsByIds(rawAuthorIds).catch(() => [])
+async function buildCandidateAuthorsForSeedWorks(seedWorks, { openalex } = {}) {
+  const allRawAuthorIds = [
+    ...new Set(
+      seedWorks.flatMap((w) => (w.authorships || []).map((a) => a.authorId)).filter(Boolean),
+    ),
+  ];
+  const profiles = openalex && allRawAuthorIds.length > 0
+    ? await openalex.getAuthorsByIds(allRawAuthorIds).catch(() => [])
     : [];
   const profileMap = new Map(profiles.map((p) => [p.id, p]));
 
-  const candidateAuthors = [];
-  for (const auth of baseWork.authorships || []) {
-    const profile = auth.authorId ? profileMap.get(auth.authorId) : null;
-    const affStrings = [
-      ...(auth.rawAffiliations || []),
-      ...(auth.institutions || []).map((i) => i.name),
-    ].filter(Boolean);
-    const warnings = detectProfileFalseMerge(profile, auth.rawAuthorName || auth.displayName, affStrings);
+  const byKey = new Map();
+  const ordered = [];
 
-    // Search for split profiles when OpenAlex is available
-    let splitCandidates = [];
-    if (openalex && (auth.rawAuthorName || auth.displayName)) {
-      const resolved = await openalex.resolveAuthors(auth.rawAuthorName || auth.displayName, { perPage: 6 }).catch(() => []);
-      splitCandidates = resolved
-        .filter((r) => r.id !== auth.authorId && namesMatchLoosely(r.displayName, auth.rawAuthorName || auth.displayName))
-        .map((r) => {
-          const rAffs = [
-            ...(r.affiliations || []).map((a) => a.name),
-            ...(r.lastKnownInstitutions || []).map((i) => i.name),
-          ].filter(Boolean);
-          const affCheck = matchAffiliationStrings(rAffs, affStrings);
-          return {
-            id: r.id,
-            displayName: r.displayName,
-            orcid: r.orcid,
-            worksCount: r.worksCount,
-            affiliations: rAffs.slice(0, 4),
-            affiliationMatch: affCheck.matched,
-            reason: affCheck.detail || "Name match only — verify affiliation before merging",
-          };
-        });
+  for (const work of seedWorks) {
+    const workRef = work.doi || work.openalexId || work.title || "";
+    for (const auth of work.authorships || []) {
+      const displayName = auth.rawAuthorName || auth.displayName || "";
+      const key = auth.authorId || `name:${normalizeName(displayName)}`;
+      const affStrings = [
+        ...(auth.rawAffiliations || []),
+        ...(auth.institutions || []).map((i) => i.name),
+      ].filter(Boolean);
+      const instIds = (auth.institutions || []).map((i) => i.id).filter(Boolean);
+
+      if (byKey.has(key)) {
+        const existing = byKey.get(key);
+        existing.affiliations = [...new Set([...existing.affiliations, ...affStrings])];
+        existing.institutionIds = [...new Set([...existing.institutionIds, ...instIds])];
+        if (workRef && !existing.seedPaperDois.includes(workRef)) {
+          existing.seedPaperDois.push(workRef);
+        }
+        continue;
+      }
+
+      const profile = auth.authorId ? profileMap.get(auth.authorId) : null;
+      const warnings = detectProfileFalseMerge(profile, displayName, affStrings);
+
+      // Search for split profiles when OpenAlex is available
+      let splitCandidates = [];
+      if (openalex && displayName) {
+        const resolved = await openalex.resolveAuthors(displayName, { perPage: 6 }).catch(() => []);
+        splitCandidates = resolved
+          .filter((r) => r.id !== auth.authorId && namesMatchLoosely(r.displayName, displayName))
+          .map((r) => {
+            const rAffs = [
+              ...(r.affiliations || []).map((a) => a.name),
+              ...(r.lastKnownInstitutions || []).map((i) => i.name),
+            ].filter(Boolean);
+            const affCheck = matchAffiliationStrings(rAffs, affStrings);
+            return {
+              id: r.id,
+              displayName: r.displayName,
+              orcid: r.orcid,
+              worksCount: r.worksCount,
+              affiliations: rAffs.slice(0, 4),
+              affiliationMatch: affCheck.matched,
+              reason: affCheck.detail || "Name match only — verify affiliation before merging",
+            };
+          });
+      }
+
+      const verifiedOrcid = warnings.length === 0 ? auth.orcid || profile?.orcid || "" : "";
+      const entry = {
+        id: auth.authorId || `author-${normalizeName(displayName).replace(/\s+/g, "-")}`,
+        name: displayName,
+        orcid: verifiedOrcid,
+        unverifiedOrcid: warnings.length > 0 ? (auth.orcid || profile?.orcid || "") : "",
+        openalexIds: auth.authorId && warnings.length === 0 ? [auth.authorId] : [],
+        flaggedOpenalexIds: auth.authorId && warnings.length > 0 ? [auth.authorId] : [],
+        institutionIds: [...new Set(instIds)],
+        affiliations: [...new Set(affStrings)],
+        worksCount: profile?.worksCount || 0,
+        warnings,
+        splitCandidates,
+        seedPaperDois: workRef ? [workRef] : [],
+        confirmed: warnings.length === 0,
+        role: "seed_author",
+      };
+      byKey.set(key, entry);
+      ordered.push(entry);
     }
-
-    const verifiedOrcid = warnings.length === 0 ? auth.orcid || profile?.orcid || "" : "";
-
-    candidateAuthors.push({
-      id: auth.authorId || `author-${normalizeName(auth.rawAuthorName || auth.displayName).replace(/\s+/g, "-")}`,
-      name: auth.rawAuthorName || auth.displayName,
-      orcid: verifiedOrcid,
-      unverifiedOrcid: warnings.length > 0 ? (auth.orcid || profile?.orcid || "") : "",
-      openalexIds: auth.authorId && warnings.length === 0 ? [auth.authorId] : [],
-      flaggedOpenalexIds: auth.authorId && warnings.length > 0 ? [auth.authorId] : [],
-      institutionIds: (auth.institutions || []).map((i) => i.id).filter(Boolean),
-      affiliations: [...new Set(affStrings)],
-      worksCount: profile?.worksCount || 0,
-      warnings,
-      splitCandidates,
-      confirmed: warnings.length === 0,
-      role: "seed_author",
-    });
   }
+
+  return ordered;
+}
+
+function selectTweetPaperRefs(papers, selectedPaper) {
+  if (!selectedPaper) return papers;
+  const selections = Array.isArray(selectedPaper) ? selectedPaper : [selectedPaper];
+  const chosen = [];
+  const seen = new Set();
+
+  for (const sel of selections) {
+    const s = String(sel || "").trim();
+    if (!s) continue;
+    // 1-based numeric index into tweet's discovered papers
+    if (/^\d+$/.test(s)) {
+      const idx = Number(s) - 1;
+      if (idx >= 0 && idx < papers.length && !seen.has(idx)) {
+        seen.add(idx);
+        chosen.push(papers[idx]);
+      }
+      continue;
+    }
+    const normSel = normalizeDoi(s).toLowerCase();
+    const matchIdx = papers.findIndex(
+      (p) =>
+        (p.doi && p.doi.toLowerCase() === normSel) ||
+        String(p.id || "").toLowerCase() === s.toLowerCase() ||
+        String(p.pmid || "") === s ||
+        String(p.pmcid || "").toUpperCase() === s.toUpperCase(),
+    );
+    if (matchIdx >= 0 && !seen.has(matchIdx)) {
+      seen.add(matchIdx);
+      chosen.push(papers[matchIdx]);
+    }
+  }
+
+  if (chosen.length === 0) {
+    throw new Error(
+      `Selected paper "${selections.join(", ")}" did not match any paper extracted from the tweet (${papers.map((p, i) => `${i + 1}: ${p.doi || p.id}`).join(", ")}).`,
+    );
+  }
+  return chosen;
+}
+
+/**
+ * Resolve a Twitter/X tweet URL to 1..N seed papers across OpenAlex + CrossRef + Zenodo,
+ * then inspect and deduplicate each seed author's OpenAlex profile.
+ */
+export async function resolveTweetSeed(
+  tweetInput,
+  { twitter, openalex, crossref, zenodo } = {},
+  { selectedPaper = null, maxPapers = 10 } = {},
+) {
+  if (!twitter) {
+    throw new Error("Twitter source is not configured; cannot resolve tweet URL.");
+  }
+  const tweetRes = await twitter.resolveTweetPapers(tweetInput);
+  if (!tweetRes.papers.length) {
+    const hints = [];
+    if (tweetRes.mediaUrls.length > 0) {
+      hints.push(
+        `Tweet contains ${tweetRes.mediaUrls.length} image(s) — if the paper is shown only in a screenshot, paste its DOI or author + university directly.`,
+      );
+    }
+    if (tweetRes.unresolvedUrls.length > 0) {
+      hints.push(`Unresolved link(s): ${tweetRes.unresolvedUrls.slice(0, 3).join(", ")}.`);
+    }
+    throw new Error(
+      `No paper DOI or scholarly link was found in tweet ${tweetRes.tweet.url}${tweetRes.tweet.authorHandle ? ` (@${tweetRes.tweet.authorHandle})` : ""}. ${hints.join(" ")}`.trim(),
+    );
+  }
+
+  const targetRefs = selectTweetPaperRefs(tweetRes.papers, selectedPaper).slice(0, maxPapers);
+  const resolvedList = await Promise.all(
+    targetRefs.map((ref) => resolveSinglePaperReference(ref, { openalex, crossref, zenodo })),
+  );
+
+  const seedWorks = [];
+  const seenKeys = new Set();
+  for (const w of resolvedList) {
+    if (!w) continue;
+    const key = w.doi ? `doi:${normalizeDoi(w.doi)}` : w.openalexId ? `oa:${w.openalexId}` : `title:${normalizeName(w.title)}`;
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      seedWorks.push(w);
+    }
+  }
+
+  if (seedWorks.length === 0) {
+    const ids = targetRefs.map((r) => r.doi || `${r.type}:${r.id}`).join(", ");
+    throw new Error(
+      `Extracted paper identifier(s) [${ids}] from tweet ${tweetRes.tweet.url}, but no OpenAlex, CrossRef, or Zenodo records were found.`,
+    );
+  }
+
+  const candidateAuthors = await buildCandidateAuthorsForSeedWorks(seedWorks, { openalex });
+  return {
+    mode: "tweet",
+    tweet: tweetRes.tweet,
+    discoveredPapers: tweetRes.papers,
+    unresolvedUrls: tweetRes.unresolvedUrls,
+    mediaUrls: tweetRes.mediaUrls,
+    seedWork: seedWorks[0],
+    seedWorks,
+    candidateAuthors,
+  };
+}
+
+/**
+ * Resolve a paper seed (DOI, scholarly URL, publisher page URL, or Twitter/X tweet URL)
+ * across OpenAlex + CrossRef + Zenodo, then inspect each seed author's OpenAlex profile
+ * for false merges and split IDs.
+ */
+export async function resolvePaperSeed(input, { openalex, crossref, zenodo, twitter } = {}, options = {}) {
+  const raw = String(input || "").trim();
+  if (!raw) {
+    throw new Error(
+      "Paste a DOI (e.g. 10.1038/...), a paper/preprint URL, or a Twitter/X tweet URL.",
+    );
+  }
+
+  if (isTweetUrl(raw)) {
+    return resolveTweetSeed(raw, { twitter, openalex, crossref, zenodo }, options);
+  }
+
+  let refs = extractPaperIdentifiersFromString(raw, {
+    sourceUrl: /^https?:\/\//i.test(raw) ? raw : "",
+    foundIn: "input",
+  });
+  if (refs.length === 0) {
+    const doi = extractDoiFromTextOrUrl(raw);
+    if (doi) {
+      refs = [{ type: "doi", id: doi, doi, sourceUrl: /^https?:\/\//i.test(raw) ? raw : "", foundIn: "input" }];
+    }
+  }
+  if (refs.length === 0 && /^https?:\/\//i.test(raw) && twitter?.inspectUrlForPapers) {
+    const inspected = await twitter.inspectUrlForPapers(raw, { foundIn: "landing_page" }).catch(() => ({ papers: [] }));
+    refs = inspected.papers || [];
+  }
+
+  if (refs.length === 0) {
+    throw new Error(
+      "Could not extract a DOI or scholarly paper identifier from the input. Paste a DOI (e.g. 10.1038/...), a publisher/arXiv/PubMed URL, or a Twitter/X tweet URL.",
+    );
+  }
+
+  const baseWork = await resolveSinglePaperReference(refs[0], { openalex, crossref, zenodo });
+  if (!baseWork) {
+    throw new Error(`No OpenAlex, CrossRef, or Zenodo record found for ${refs[0].doi || `${refs[0].type}:${refs[0].id}`}.`);
+  }
+
+  const candidateAuthors = await buildCandidateAuthorsForSeedWorks([baseWork], { openalex });
 
   return {
     mode: "paper",
     seedWork: baseWork,
+    seedWorks: [baseWork],
     candidateAuthors,
   };
 }

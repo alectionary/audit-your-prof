@@ -9,8 +9,10 @@ import {
   expandTier2,
   initFromAuthorSeed,
   initFromPaperSeed,
+  initFromTweetSeed,
   runClearinghouseScreen,
 } from "../../src/orchestrator.mjs";
+import { generateSpiderReportMarkdown, generateStudentLabBriefMarkdown } from "../../src/exporters.mjs";
 
 function makeMockSources() {
   const worksByAuthor = {
@@ -159,6 +161,30 @@ function makeMockSources() {
         return null;
       },
     },
+    twitter: {
+      async resolveTweetPapers(url) {
+        return {
+          tweet: {
+            id: "1900000000000000555",
+            url: String(url),
+            provider: "fxtwitter",
+            authorName: "Methods Sleuth",
+            authorHandle: "methodssleuth",
+            createdAt: "2026-12-29T18:00:00Z",
+            text: "Two papers from the same group worth checking: https://doi.org/10.99999/p1 and https://doi.org/10.99999/p2",
+            urls: ["https://doi.org/10.99999/p1", "https://doi.org/10.99999/p2"],
+            mediaUrls: [],
+            quotedTweet: null,
+          },
+          papers: [
+            { type: "doi", id: "10.99999/p1", doi: "10.99999/p1", sourceUrl: "https://doi.org/10.99999/p1", foundIn: "tweet" },
+            { type: "doi", id: "10.99999/p2", doi: "10.99999/p2", sourceUrl: "https://doi.org/10.99999/p2", foundIn: "tweet" },
+          ],
+          unresolvedUrls: [],
+          mediaUrls: [],
+        };
+      },
+    },
   };
 }
 
@@ -199,6 +225,60 @@ test("Paper-seed pipeline resolves DOI, extracts seed authors, and spiders Tier-
     const t1 = await expandTier1(dir, { sources });
     assert.ok(t1.manifest.works.some((w) => w.doi === "10.99999/p2" && w.tier === "tier1"));
     assert.equal(t1.manifest.excludedHomonyms.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Multi-paper tweet-seed pipeline seeds all referenced papers, deduplicates authors, and excludes all seeds from Tier 1", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ayp-contract-tweet-"));
+  const sources = makeMockSources();
+  try {
+    const init = await initFromTweetSeed(
+      dir,
+      "https://x.com/methodssleuth/status/1900000000000000555",
+      { sources },
+    );
+    assert.equal(init.manifest.mode, "tweet");
+    assert.equal(init.manifest.seed.doi, "10.99999/p1");
+    assert.equal(init.manifest.seed.additionalSeeds.length, 1);
+    assert.equal(init.manifest.seed.additionalSeeds[0].doi, "10.99999/p2");
+    assert.equal(init.manifest.seed.tweet.authorHandle, "methodssleuth");
+
+    // Both papers seeded as tier="seed", and shared authors deduplicated with both seedPaperDois recorded
+    const seedWorks = init.manifest.works.filter((w) => w.tier === "seed");
+    assert.equal(seedWorks.length, 2);
+    const elena = init.manifest.candidateAuthors.find((a) => a.id === "A1");
+    assert.ok(elena);
+    assert.deepEqual(elena.seedPaperDois, ["10.99999/p1", "10.99999/p2"]);
+
+    // Expanding Tier 1 should add Marcus Chen's other paper (10.99999/lab-t2) without duplicating either seed DOI
+    const t1 = await expandTier1(dir, { sources });
+    assert.equal(t1.stats.tier1Added, 1);
+    assert.equal(t1.stats.excludedHomonyms, 1);
+    const tier1Dois = t1.manifest.works.filter((w) => w.tier === "tier1").map((w) => w.doi);
+    assert.deepEqual(tier1Dois, ["10.99999/lab-t2"]);
+
+    // Exporters include tweet provenance and additional seed DOIs
+    const reportMd = generateSpiderReportMarkdown(t1.manifest);
+    assert.match(reportMd, /Seed Tweet.*@methodssleuth/);
+    assert.match(reportMd, /10\.99999\/p2/);
+    const briefMd = generateStudentLabBriefMarkdown(t1.manifest);
+    assert.match(briefMd, /Source tweet.*@methodssleuth/);
+
+    // Selecting a single paper (--paper 2) seeds only that paper
+    const dirSingle = await mkdtemp(join(tmpdir(), "ayp-contract-tweet-one-"));
+    try {
+      const single = await initFromPaperSeed(
+        dirSingle,
+        "https://x.com/methodssleuth/status/1900000000000000555",
+        { sources, selectedPaper: "2" },
+      );
+      assert.equal(single.manifest.seed.doi, "10.99999/p2");
+      assert.equal(single.manifest.works.filter((w) => w.tier === "seed").length, 1);
+    } finally {
+      await rm(dirSingle, { recursive: true, force: true });
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

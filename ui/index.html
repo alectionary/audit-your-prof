@@ -189,12 +189,12 @@
         </div>
 
         <div class="card">
-          <h2>Start from a Paper Link or DOI</h2>
-          <p class="muted">Have a paper from a syllabus, journal club, or lab website? Paste its DOI or URL to spider out the authors' other published works.</p>
-          <label for="inPaper">Paper DOI or Publisher URL</label>
-          <input id="inPaper" type="text" placeholder="e.g., 10.62486/mo202551 or https://doi.org/..." />
+          <h2>Start from a Paper Link, DOI, or Tweet URL</h2>
+          <p class="muted">Have a paper from a syllabus, journal club, or Twitter/X thread? Paste a DOI, paper/arXiv/PubMed URL, or a Twitter/X tweet URL—multiple papers in one tweet are extracted automatically.</p>
+          <label for="inPaper">Paper DOI, Scholarly URL, or Twitter/X Tweet URL</label>
+          <input id="inPaper" type="text" placeholder="e.g., 10.62486/mo202551, https://doi.org/..., or https://x.com/.../status/..." />
           <div class="row" style="margin-top:14px;">
-            <button class="btn primary" id="btnSeedPaper">Resolve Paper &amp; Authors</button>
+            <button class="btn primary" id="btnSeedPaper">Resolve Paper(s) &amp; Authors</button>
           </div>
           <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;" />
           <h3>Want to explore first?</h3>
@@ -468,11 +468,24 @@
       const el = document.getElementById("candidateList");
       if (!m) { el.innerHTML = `<p class="muted">Start an audit first.</p>`; return; }
       const cands = m.candidateAuthors || [];
+      const tweet = m.seed?.tweet || null;
+      const seedPapers = (m.works || []).filter((w) => w.tier === "seed");
+      const tweetBanner = tweet ? `
+        <div class="banner" style="margin-bottom:14px;">
+          <div class="row" style="margin-bottom:6px;">
+            <strong>Extracted from Tweet ${tweet.authorHandle ? `@${esc(tweet.authorHandle)}` : ""}</strong>
+            <a class="pill accent" href="${esc(tweet.url)}" target="_blank" rel="noreferrer">View Tweet ↗</a>
+            <span class="pill">${seedPapers.length} paper(s) resolved</span>
+          </div>
+          ${tweet.text ? `<div style="font-size:12.5px;margin-bottom:8px;opacity:.9;">"${esc(tweet.text.slice(0, 280))}${tweet.text.length > 280 ? "…" : ""}"</div>` : ""}
+          ${seedPapers.length ? `<ul class="checklist" style="color:inherit;margin-top:4px;">${seedPapers.map((p) => `<li><strong>${esc(p.year || "n.d.")}</strong> — ${esc(p.title)} ${p.doi ? `(<code>${esc(p.doi)}</code>)` : ""}</li>`).join("")}</ul>` : ""}
+        </div>
+      ` : "";
       if (!cands.length) {
-        el.innerHTML = `<p class="muted">No candidate profiles found. Try adding an ORCID or starting from a specific paper DOI.</p>`;
+        el.innerHTML = `${tweetBanner}<p class="muted">No candidate profiles found. Try adding an ORCID or starting from a specific paper DOI.</p>`;
         return;
       }
-      el.innerHTML = cands.map((c) => `
+      el.innerHTML = tweetBanner + cands.map((c) => `
         <div class="card" style="box-shadow:none;margin-bottom:12px;">
           <div class="row">
             <input type="checkbox" class="cand-check" value="${esc(c.id)}" ${c.confirmed ? "checked" : ""} style="width:18px;height:18px;" />
@@ -480,6 +493,7 @@
             <span class="pill">${esc(c.id)}</span>
             ${c.orcid ? `<span class="pill ok">ORCID ${esc(c.orcid)}</span>` : `<span class="pill">No ORCID</span>`}
             <span class="pill">${c.worksCount || 0} works</span>
+            ${(c.seedPaperDois || []).length && seedPapers.length > 1 ? `<span class="pill accent">${c.seedPaperDois.length} seed paper(s): ${esc(c.seedPaperDois.join(", "))}</span>` : ""}
           </div>
           <div class="muted" style="margin-top:6px;">Affiliations: ${esc((c.affiliations || []).join(" · ") || "Not listed")}</div>
           ${(c.warnings || []).map((w) => `<div class="banner warn" style="margin:8px 0 0;padding:8px 10px;">⚠ ${esc(w)}</div>`).join("")}
@@ -782,10 +796,12 @@
 
     document.getElementById("btnSeedPaper").onclick = async () => {
       try {
-        toast("Resolving DOI metadata...");
+        const inputVal = document.getElementById("inPaper").value;
+        const looksLikeTweet = /(?:twitter\.com|x\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com)\//i.test(inputVal);
+        toast(looksLikeTweet ? "Extracting paper(s) from tweet & resolving metadata..." : "Resolving DOI metadata...");
         const res = await api("/api/seed/paper", {
           method: "POST",
-          body: { input: document.getElementById("inPaper").value },
+          body: { input: inputVal },
         });
         applyState(res);
         loadHub();

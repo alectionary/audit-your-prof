@@ -11,7 +11,7 @@ Check a professor's or lab's published papers locally before you spend 5 years i
 
 ## What It Does
 
-1. **Start from a Name + University or a Paper Link:** Paste a paper DOI/URL or enter a professor's name + institution (and optional ORCID).
+1. **Start from a Name + University, Paper Link, or Tweet URL:** Paste a paper DOI/URL, a Twitter/X tweet URL mentioning one or more papers, or enter a professor's name + institution (and optional ORCID).
 2. **Zero-Homonym Identity Gate:** Resolves OpenAlex, CrossRef, ROR, and ORCID profiles, flags common-name conflations and split IDs, and lets you confirm the exact researcher before scanning.
 3. **Spider the Lab Network (Tier 1 & Optional Tier 2):** Collects verified works by the researcher, checks retractions, corrections, and live [PubBug](https://pubbug.org) clearinghouse coverage, and optionally expands to frequent lab co-authors.
 4. **Batch Local Scanning (OA + Europe PMC + University Library PDFs):** Downloads OA PDFs automatically (with Europe PMC fallback), lets you attach local library-downloaded PDFs to paywalled rows, renders PDF pages side-by-side with findings, and runs [PubBug](https://github.com/dnncha/pubbug) locally (`PUBBUG_OFFLINE_ONLY=1`).
@@ -45,8 +45,10 @@ node bin/audit-your-prof.mjs ui --dir examples/meridian-lab-demo --open
 Step-by-step CLI workflow:
 
 ```bash
-# 1. Start from a professor + university (or: seed <doi-or-url>)
+# 1. Start from a professor + university (or: seed <doi|url|tweet-url>, or: tweet <tweet-url> --inspect-only)
 node bin/audit-your-prof.mjs lookup --name "Jane Smith" --affiliation "State University" --dir ./my-audit
+# Or seed directly from a Twitter/X post mentioning one or more papers:
+# node bin/audit-your-prof.mjs seed https://x.com/user/status/1234567890 --dir ./my-audit
 
 # 2. Confirm exact OpenAlex author ID(s) & spider Tier-1 (+ optional --tier2 lab network)
 node bin/audit-your-prof.mjs confirm A5000000001 --dir ./my-audit

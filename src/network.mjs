@@ -105,7 +105,7 @@ export function rankRecurringCoauthors(tier1Works, confirmedSeedAuthors, { minSh
  */
 export async function spiderTier1Corpus(
   confirmedAuthors,
-  { openalex, orcid, crossref, seedDoi = "", maxWorks = DEFAULT_LIMITS.tier1MaxWorks } = {},
+  { openalex, orcid, crossref, seedDoi = "", seedDois = [], maxWorks = DEFAULT_LIMITS.tier1MaxWorks } = {},
 ) {
   const oaIds = [...new Set(confirmedAuthors.flatMap((a) => a.openalexIds || []).map(shortOpenAlexId).filter(Boolean))];
   const orcids = [...new Set(confirmedAuthors.map((a) => a.orcid).filter(Boolean))];
@@ -145,14 +145,19 @@ export async function spiderTier1Corpus(
   }
 
   const deduped = deduplicateWorks(fetched).slice(0, maxWorks);
-  const normSeedDoi = normalizeDoi(seedDoi);
+  const seedDoiSet = new Set(
+    [seedDoi, ...(Array.isArray(seedDois) ? seedDois : [])]
+      .map(normalizeDoi)
+      .filter(Boolean),
+  );
 
   const tier1 = [];
   const needsVerification = [];
   const excludedHomonyms = [];
 
   for (const work of deduped) {
-    if (normSeedDoi && normalizeDoi(work.doi) === normSeedDoi) {
+    const normWorkDoi = normalizeDoi(work.doi);
+    if (normWorkDoi && seedDoiSet.has(normWorkDoi)) {
       continue;
     }
     const verdict = classifyCandidateWork(work, confirmedAuthors);

@@ -25,6 +25,7 @@ import {
   saveUploadedPdfBuffer,
 } from "./sources/pdf-fetcher.mjs";
 import { RorSource } from "./sources/ror.mjs";
+import { TwitterSource } from "./sources/twitter.mjs";
 import { ZenodoSource } from "./sources/zenodo.mjs";
 
 export function createSources({ projectDir, fetchImpl, apiKey } = {}) {
@@ -39,45 +40,114 @@ export function createSources({ projectDir, fetchImpl, apiKey } = {}) {
     orcid: new OrcidSource(http),
     zenodo: new ZenodoSource(http),
     ror: new RorSource(http),
+    twitter: new TwitterSource(http),
   };
 }
 
-export async function initFromPaperSeed(projectDir, paperInput, { sources } = {}) {
+export async function inspectTweetSeed(tweetInput, { sources } = {}) {
+  const src = sources || createSources();
+  if (!src.twitter) {
+    throw new Error("Twitter source is not available.");
+  }
+  return src.twitter.resolveTweetPapers(tweetInput);
+}
+
+export async function initFromPaperSeed(
+  projectDir,
+  paperInput,
+  { sources, selectedPaper = null } = {},
+) {
   await ensureProjectDirs(projectDir);
   const src = sources || createSources({ projectDir });
-  const res = await resolvePaperSeed(paperInput, src);
+  const res = await resolvePaperSeed(paperInput, src, { selectedPaper });
+  const seedWorks = res.seedWorks?.length ? res.seedWorks : [res.seedWork];
+  const primary = seedWorks[0];
+  const additionalSeeds = seedWorks.slice(1).map((w) => ({
+    doi: w.doi,
+    aliasDois: w.aliasDois || [],
+    openalexId: w.openalexId,
+    title: w.title,
+    year: w.year,
+    venue: w.venue,
+    oaPdfUrl: w.oaPdfUrl,
+    foundIn: w.seedFoundIn || "tweet",
+  }));
+
+  const isTweet = res.mode === "tweet" && res.tweet;
+  const title = isTweet
+    ? seedWorks.length > 1
+      ? `Tweet @${res.tweet.authorHandle || res.tweet.id} (${seedWorks.length} papers)`
+      : `${primary.title || `Paper ${primary.doi}`} (via @${res.tweet.authorHandle || "tweet"})`
+    : primary.title || `Paper ${primary.doi}`;
 
   const manifest = createEmptyManifest({
-    title: res.seedWork.title || `Paper ${res.seedWork.doi}`,
-    mode: "paper",
-    query: { input: paperInput },
+    title,
+    mode: res.mode || "paper",
+    query: {
+      input: paperInput,
+      ...(selectedPaper ? { selectedPaper } : {}),
+    },
     seed: {
-      doi: res.seedWork.doi,
-      aliasDois: res.seedWork.aliasDois || [],
-      openalexId: res.seedWork.openalexId,
-      title: res.seedWork.title,
-      year: res.seedWork.year,
-      venue: res.seedWork.venue,
-      oaPdfUrl: res.seedWork.oaPdfUrl,
+      doi: primary.doi,
+      aliasDois: primary.aliasDois || [],
+      openalexId: primary.openalexId,
+      title: primary.title,
+      year: primary.year,
+      venue: primary.venue,
+      oaPdfUrl: primary.oaPdfUrl,
+      ...(additionalSeeds.length > 0 ? { additionalSeeds } : {}),
+      ...(isTweet
+        ? {
+            tweet: {
+              id: res.tweet.id,
+              url: res.tweet.url,
+              provider: res.tweet.provider || "",
+              authorName: res.tweet.authorName || "",
+              authorHandle: res.tweet.authorHandle || "",
+              createdAt: res.tweet.createdAt || "",
+              text: res.tweet.text || "",
+              quotedTweetUrl: res.tweet.quotedTweet?.url || "",
+              quotedTweetHandle: res.tweet.quotedTweet?.authorHandle || "",
+              discoveredPapers: (res.discoveredPapers || []).map((p) => ({
+                type: p.type,
+                id: p.id,
+                doi: p.doi || "",
+                foundIn: p.foundIn || "tweet",
+                sourceUrl: p.sourceUrl || "",
+              })),
+              unresolvedUrls: res.unresolvedUrls || [],
+              mediaUrls: res.mediaUrls || [],
+            },
+          }
+        : {}),
     },
   });
 
   manifest.candidateAuthors = res.candidateAuthors;
   manifest.confirmedAuthors = res.candidateAuthors.filter((a) => a.confirmed);
-  manifest.works = [
-    normalizePaperEntry(
+  manifest.works = seedWorks.map((w) => {
+    const workAuthors = (w.authorships || [])
+      .map((a) => a.rawAuthorName || a.displayName)
+      .filter(Boolean);
+    return normalizePaperEntry(
       {
-        ...res.seedWork,
+        ...w,
         tier: "seed",
-        matchedAuthors: res.candidateAuthors.map((a) => a.name),
-        disambiguationReason: "Seed paper supplied by user",
+        matchedAuthors: workAuthors.length ? workAuthors : res.candidateAuthors.map((a) => a.name),
+        disambiguationReason: isTweet
+          ? `Seed paper extracted from tweet ${res.tweet.url}${w.seedFoundIn && w.seedFoundIn !== "tweet" ? ` (${w.seedFoundIn})` : ""}`
+          : "Seed paper supplied by user",
       },
       "seed",
-    ),
-  ];
+    );
+  });
 
   await saveManifest(projectDir, manifest);
   return { manifest, resolution: res };
+}
+
+export async function initFromTweetSeed(projectDir, tweetInput, options = {}) {
+  return initFromPaperSeed(projectDir, tweetInput, options);
 }
 
 export async function initFromAuthorSeed(projectDir, { name, affiliation = "", orcid = "" }, { sources } = {}) {
@@ -119,9 +189,15 @@ export async function expandTier1(projectDir, { sources, maxWorks = DEFAULT_LIMI
     throw new Error("Confirm at least one researcher profile before spidering their papers.");
   }
   const src = sources || createSources({ projectDir });
+  const seedDois = [
+    manifest.seed?.doi,
+    ...(manifest.seed?.aliasDois || []),
+    ...(manifest.seed?.additionalSeeds || []).flatMap((s) => [s.doi, ...(s.aliasDois || [])]),
+  ].filter(Boolean);
   const out = await spiderTier1Corpus(manifest.confirmedAuthors, {
     ...src,
     seedDoi: manifest.seed?.doi || "",
+    seedDois,
     maxWorks,
   });
 

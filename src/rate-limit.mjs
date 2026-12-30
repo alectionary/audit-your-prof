@@ -47,11 +47,15 @@ export function extractDoiFromTextOrUrl(input) {
   if (ark?.[1]) return `10.12794/${ark[1].toLowerCase()}`;
   const m = str.match(/(10\.\d{4,9}\/[-._;()/:a-z0-9]+)/i);
   if (m?.[1]) {
-    const candidate = m[1]
-      .replace(/\/(?:full|download|pdf|content|view)(?:\.pdf)?$/i, "")
-      .replace(/\.pdf$/i, "")
+    let candidate = m[1]
+      .replace(/\/(?:full|download|pdf|content|view|abstract|epdf|html)(?:\.pdf)?$/i, "")
+      .replace(/\.(?:full|abstract|pdf|html)$/i, "")
       .replace(/[.,;)\]]+$/, "")
       .replace(/\/+$/, "");
+    // Strip bioRxiv/medRxiv/ChemRxiv version suffix from URL-embedded DOIs (e.g. 10.1101/2024.01.01.573829v1)
+    if (/^10\.1101\//i.test(candidate)) {
+      candidate = candidate.replace(/v\d+$/i, "");
+    }
     if (isValidDoi(candidate)) return normalizeDoi(candidate);
   }
   return "";
