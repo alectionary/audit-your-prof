@@ -7,7 +7,7 @@ Check a professor's or lab's published papers locally before you spend 5 years i
 > **Guides & Sister Tools:**
 > - [**Full Walkthrough Guide (Meridian Demo Lab)**](docs/walkthrough.md)
 > - [**Website:** audityourprof.org](https://audityourprof.org)
-> - [**Sister Tool:** Thesis Workbench (thesisworkbench.org)](https://thesisworkbench.org)
+> - [**Sister Tool:** Dissertation Workspace](https://pubbug.org/author-review) (migrated to [dnncha/pubbug](https://github.com/dnncha/pubbug) — private browser self-review & local app via `pubbug dissertation app --open`)
 
 ## What It Does
 
