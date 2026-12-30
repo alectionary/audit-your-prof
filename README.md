@@ -65,8 +65,10 @@ node bin/audit-your-prof.mjs scan --all --dir ./my-audit
 # 5. Submit verified discrepancies to PubBug (runs lookup_paper + preflight_anti_fp first!)
 PUBBUG_API_KEY=pb_ag_... node bin/audit-your-prof.mjs submit-pubbug --all --dir ./my-audit
 
-# 6. Export private Lab Due-Diligence Brief + Spider Report + CSVs
+# 6. Export private Lab Due-Diligence Brief, Spider Report, CSVs, and copy-paste Tweet Drafts (TWEETS.md)
 node bin/audit-your-prof.mjs export --format bundle --dir ./my-audit
+# Or print ready-to-paste tweets directly (credits pubbug.org & notes not yet counter-checked by other models):
+node bin/audit-your-prof.mjs export --format tweets --dir ./my-audit
 ```
 
 ## Guardrails & Neutrality

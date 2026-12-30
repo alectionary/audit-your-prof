@@ -308,8 +308,23 @@
       <div class="card">
         <div class="row">
           <div>
+            <h2>Copy-and-Paste Tweet Drafts (X / Twitter)</h2>
+            <p class="muted" style="margin-bottom:0;">Leads with any CRITICAL / HIGH / MEDIUM finding in the seed paper itself, summarizes the broader spider web (Tier 1 vs. Tier 2), credits <strong>pubbug.org</strong>, and explicitly notes findings have not yet been counter-checked by other models.</p>
+          </div>
+          <span class="spacer"></span>
+          <button class="btn sm" id="btnCopySingleTweet">Copy Single Tweet</button>
+          <button class="btn sm primary" id="btnCopyFullThread">Copy Full Thread</button>
+        </div>
+        <div id="tweetDraftsBox" style="margin-top:12px;">
+          <p class="muted">Select or start a lab audit to generate copy-and-paste tweet drafts.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <div>
             <h2>Private Lab Due-Diligence Brief &amp; PubBug Submission</h2>
-            <p class="muted">Export your private brief, full Spider Report + CSVs, or batch-submit all verified discrepancies to PubBug (passing live anti-FP preflight).</p>
+            <p class="muted">Export your private brief, full Spider Report + CSVs + Tweet Drafts, or batch-submit all verified discrepancies to PubBug (passing live anti-FP preflight).</p>
           </div>
           <span class="spacer"></span>
           <button class="btn sm ok" id="btnSubmitAllPubBug">Submit All Verified to PubBug</button>
@@ -772,10 +787,62 @@
     async function loadBriefPreview() {
       if (!state.manifest) return;
       try {
-        const text = await api(state.reportMode === "brief" ? "/api/export/brief" : "/api/export/report");
+        const [text, tweets] = await Promise.all([
+          api(state.reportMode === "brief" ? "/api/export/brief" : "/api/export/report"),
+          api("/api/export/tweets"),
+        ]);
         document.getElementById("briefPreview").textContent = text;
+        state.tweetDrafts = tweets;
+        renderTweetDrafts(tweets);
       } catch (e) { showError(e.message); }
     }
+
+    function renderTweetDrafts(tweets) {
+      const box = document.getElementById("tweetDraftsBox");
+      if (!tweets) return;
+      const threadHtml = (tweets.thread || []).map((t, idx) => `
+        <div style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--soft);">
+          <div class="row" style="margin-bottom:6px;">
+            <strong style="font-size:12.5px;">Tweet ${t.index}/${t.total}</strong>
+            <span class="pill ${t.chars <= 280 ? "ok" : "bad"}">${t.chars}/280 chars</span>
+            <span class="spacer"></span>
+            <button class="btn sm" onclick="copyThreadTweet(${idx})">Copy</button>
+          </div>
+          <div style="font-size:13px;white-space:pre-wrap;">${esc(t.text)}</div>
+        </div>
+      `).join("");
+      box.innerHTML = `
+        <div style="padding:12px;border:1px solid #bfdbfe;border-radius:10px;background:var(--accent-soft);">
+          <div class="row" style="margin-bottom:6px;">
+            <strong style="font-size:12.5px;">Single Post</strong>
+            <span class="pill ${tweets.singlePost.chars <= 280 ? "ok" : "bad"}">${tweets.singlePost.chars}/280 chars</span>
+          </div>
+          <div style="font-size:13.5px;white-space:pre-wrap;">${esc(tweets.singlePost.text)}</div>
+        </div>
+        ${threadHtml}
+      `;
+    }
+
+    window.copyThreadTweet = async (idx) => {
+      const text = state.tweetDrafts?.thread?.[idx]?.text || "";
+      if (!text) return;
+      await navigator.clipboard.writeText(text).catch(() => {});
+      toast(`Copied Tweet ${idx + 1} to clipboard.`);
+    };
+
+    document.getElementById("btnCopySingleTweet").onclick = async () => {
+      const text = state.tweetDrafts?.singlePost?.text || "";
+      if (!text) return;
+      await navigator.clipboard.writeText(text).catch(() => {});
+      toast("Copied single tweet to clipboard.");
+    };
+
+    document.getElementById("btnCopyFullThread").onclick = async () => {
+      const text = (state.tweetDrafts?.thread || []).map((t) => t.text).join("\n\n");
+      if (!text) return;
+      await navigator.clipboard.writeText(text).catch(() => {});
+      toast("Copied full tweet thread to clipboard.");
+    };
 
     document.getElementById("btnSeedAuthor").onclick = async () => {
       try {

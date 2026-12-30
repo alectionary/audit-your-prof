@@ -10,6 +10,8 @@ import {
   generateCohortTableHtml,
   generateSpiderReportMarkdown,
   generateStudentLabBriefMarkdown,
+  generateTweetSummary,
+  generateTweetSummaryMarkdown,
 } from "../src/exporters.mjs";
 import { getDefaultWorkspaceDir } from "../src/hub.mjs";
 import { loadManifest } from "../src/manifest.mjs";
@@ -46,7 +48,7 @@ const USAGE = [
   "  audit-your-prof scan [<doi|paper-id> | --all] [--only-unscanned] [--dir <dir>] [--pubbug <path>] [--json]",
   "  audit-your-prof submit-pubbug [<doi|paper-id> | --all] [--dir <dir>] [--api-key <pb_ag_...>] [--allow-duplicate] [--json]",
   "  audit-your-prof status [--dir <dir>] [--json]",
-  "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report|html] [--out <path>]",
+  "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report|html|tweets] [--out <path>] [--json]",
   "  audit-your-prof handoff <doi|paper-id> [--dir <dir>] [--json]",
   "  audit-your-prof app [--port <4322>] [--workspace <dir>] [--open]",
   "  audit-your-prof ui [--dir <dir>] [--port <4322>] [--open]",
@@ -298,6 +300,16 @@ export async function runCli(argv, { sourcesFactory = null, pubbugAdapter = null
       const html = generateCohortTableHtml(manifest);
       if (outPath) await writeFile(resolve(outPath), html, "utf8");
       else process.stdout.write(html);
+    } else if (format === "tweets") {
+      if (jsonMode) {
+        const data = JSON.stringify(generateTweetSummary(manifest), null, 2) + "\n";
+        if (outPath) await writeFile(resolve(outPath), data, "utf8");
+        else process.stdout.write(data);
+      } else {
+        const md = generateTweetSummaryMarkdown(manifest);
+        if (outPath) await writeFile(resolve(outPath), md, "utf8");
+        else process.stdout.write(md);
+      }
     } else {
       const res = await exportQueueBundle(manifest, outPath || resolve(dir, "exports"));
       console.log(`Exported ${res.written.length} file(s) to ${res.outputDir}`);

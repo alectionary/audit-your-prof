@@ -9,6 +9,8 @@ import {
   generateCohortTableHtml,
   generateSpiderReportMarkdown,
   generateStudentLabBriefMarkdown,
+  generateTweetSummary,
+  generateTweetSummaryMarkdown,
 } from "../../src/exporters.mjs";
 import { deduplicateWorks, rankRecurringCoauthors } from "../../src/network.mjs";
 
@@ -168,9 +170,96 @@ test("analytics and exporters emit clean neutral Markdown briefs, Spider Reports
   const tmp = await mkdtemp(join(tmpdir(), "ayp-export-"));
   try {
     const out = await exportQueueBundle(manifest, tmp);
-    assert.equal(out.written.length, 7);
+    assert.equal(out.written.length, 8);
     assert.ok(out.written.some((p) => p.endsWith("COHORT-SUMMARY.html")));
+    assert.ok(out.written.some((p) => p.endsWith("TWEETS.md")));
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+});
+
+test("generateTweetSummary headlines seed paper CRITICAL/MEDIUM findings, summarizes spider web, credits pubbug.org, and notes not counter-checked", () => {
+  const manifest = {
+    title: "Seed Paper Audit",
+    mode: "paper",
+    seed: { doi: "10.99999/seed.2025", title: "Seed Study" },
+    confirmedAuthors: [{ name: "Elena Vance", affiliations: ["Meridian State University"] }],
+    works: [
+      {
+        doi: "10.99999/seed.2025",
+        tier: "seed",
+        title: "Seed Study",
+        year: 2025,
+        reviewStatus: "verified_discrepancy",
+        findings: [
+          {
+            detector: "ml_metrics",
+            severity: "CRITICAL",
+            label: "Accuracy outside [Sens, Spec]",
+            reported: "97%",
+            computed: "[75%, 82%]",
+            page: 7,
+          },
+        ],
+      },
+      {
+        doi: "10.99999/t1.2024",
+        tier: "tier1",
+        title: "Author Followup",
+        year: 2024,
+        reviewStatus: "verified_discrepancy",
+        findings: [
+          {
+            detector: "statcheck",
+            severity: "MEDIUM",
+            label: "p-value rounding discrepancy",
+            reported: "p = .04",
+            computed: "p = .061",
+          },
+        ],
+      },
+      {
+        doi: "10.99999/t2.2023",
+        tier: "tier2",
+        title: "Coauthor Paper",
+        year: 2023,
+        reviewStatus: "verified_discrepancy",
+        findings: [
+          {
+            detector: "grim",
+            severity: "HIGH",
+            label: "Impossible integer mean",
+            reported: "M = 3.17 (N = 10)",
+            computed: "not achievable",
+          },
+        ],
+      },
+    ],
+    excludedHomonyms: [{ doi: "10.88888/h1", title: "Homonym", reason: "Other university" }],
+  };
+
+  const summary = generateTweetSummary(manifest);
+  assert.equal(summary.headlineType, "seed_verified");
+  assert.ok(summary.singlePost.chars <= 280, `Single post exceeded 280 chars: ${summary.singlePost.chars}`);
+  assert.match(summary.singlePost.text, /10\.99999\/seed\.2025/);
+  assert.match(summary.singlePost.text, /CRITICAL/);
+  assert.match(summary.singlePost.text, /pubbug\.org/i);
+  assert.match(summary.singlePost.text, /not yet counter-checked by other models/i);
+
+  assert.ok(summary.thread.length >= 2);
+  for (const tw of summary.thread) {
+    assert.ok(tw.chars <= 280, `Thread tweet ${tw.index} exceeded 280 chars (${tw.chars}): ${tw.text}`);
+  }
+  assert.match(summary.thread[0].text, /10\.99999\/seed\.2025/);
+  assert.match(summary.thread[0].text, /pubbug\.org/i);
+  assert.match(summary.thread[0].text, /not yet counter-checked by other models/i);
+  assert.match(summary.thread[1].text, /T1/);
+  assert.match(summary.thread[1].text, /T2/);
+
+  const md = generateTweetSummaryMarkdown(manifest);
+  assert.match(md, /Copy-and-Paste Tweet Drafts/);
+  assert.match(md, /Option 1: Single Post/);
+  assert.match(md, /Option 2: Thread/);
+  assert.match(md, /pubbug\.org/);
+  assert.match(md, /not yet counter-checked by other models/i);
 });

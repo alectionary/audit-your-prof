@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { computeCohortAnalytics } from "./analytics.mjs";
+import { redactOutboundText } from "./pubbug-handoff.mjs";
 
 function csvEscape(v) {
   const s = String(v ?? "");
@@ -365,6 +366,313 @@ export function generateStudentLabBriefMarkdown(manifest) {
   return lines.join("\n");
 }
 
+const TWEET_MAX_CHARS = 280;
+const SEVERITY_ORDER = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+const SUBSTANTIVE_SEVS = new Set(["CRITICAL", "HIGH", "MEDIUM"]);
+
+function normalizeSeverity(sev) {
+  const s = String(sev || "MEDIUM").toUpperCase();
+  return SEVERITY_ORDER[s] ? s : "MEDIUM";
+}
+
+function sevRank(sev) {
+  return SEVERITY_ORDER[normalizeSeverity(sev)] || 0;
+}
+
+function truncateText(text, maxLen) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  if (maxLen <= 1) return clean.slice(0, Math.max(0, maxLen));
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function fitTweetWithSuffix(body, suffix, maxLen = TWEET_MAX_CHARS) {
+  const cleanBody = redactOutboundText(String(body || "").replace(/\s+/g, " ").trim());
+  const cleanSuffix = redactOutboundText(String(suffix || "").replace(/\s+/g, " ").trim());
+  if (!cleanSuffix) return truncateText(cleanBody, maxLen);
+  const joiner = cleanBody ? " " : "";
+  const full = `${cleanBody}${joiner}${cleanSuffix}`;
+  if (full.length <= maxLen) return full;
+  const budget = maxLen - cleanSuffix.length - (cleanBody ? 1 : 0);
+  if (budget <= 12) return truncateText(cleanSuffix, maxLen);
+  return `${truncateText(cleanBody, budget)} ${cleanSuffix}`;
+}
+
+function isVerifiedPaper(work) {
+  return work?.reviewStatus === "verified_discrepancy" || work?.reviewStatus === "published";
+}
+
+function extractActiveFindings(work, { verifiedOnly = true } = {}) {
+  const list = Array.isArray(work?.findings) ? work.findings : [];
+  return list
+    .filter((f) => (verifiedOnly ? f.verified !== false : true))
+    .map((f) => ({
+      detector: String(f.detector || "check"),
+      severity: normalizeSeverity(f.severity),
+      label: redactOutboundText(String(f.label || f.detector || "statistical discrepancy")).trim(),
+      reported: redactOutboundText(String(f.reported || "")).trim(),
+      computed: redactOutboundText(String(f.computed || "")).trim(),
+      page: f.page ?? null,
+    }))
+    .sort((a, b) => sevRank(b.severity) - sevRank(a.severity));
+}
+
+function summarizeWorkFindings(works, { verifiedOnly = true } = {}) {
+  const items = [];
+  const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+  for (const w of works || []) {
+    if (verifiedOnly && !isVerifiedPaper(w)) continue;
+    const findings = extractActiveFindings(w, { verifiedOnly });
+    if (findings.length === 0) continue;
+    const substantive = findings.filter((f) => SUBSTANTIVE_SEVS.has(f.severity));
+    const top = substantive[0] || findings[0];
+    counts[top.severity] = (counts[top.severity] || 0) + 1;
+    items.push({
+      doi: w.doi || w.openalexId || w.id || "",
+      title: redactOutboundText(w.title || ""),
+      year: w.year ?? null,
+      tier: w.tier || "tier1",
+      publishedUrl: w.publishedUrl || "",
+      reviewStatus: w.reviewStatus || "unaudited",
+      topFinding: top,
+      findingsCount: findings.length,
+      substantiveCount: substantive.length,
+    });
+  }
+  items.sort(
+    (a, b) =>
+      sevRank(b.topFinding.severity) - sevRank(a.topFinding.severity) ||
+      b.substantiveCount - a.substantiveCount ||
+      (b.year || 0) - (a.year || 0),
+  );
+  return { items, counts };
+}
+
+function formatSeverityCounts(counts) {
+  const parts = [];
+  if (counts.CRITICAL) parts.push(`${counts.CRITICAL} critical`);
+  if (counts.HIGH) parts.push(`${counts.HIGH} high`);
+  if (counts.MEDIUM) parts.push(`${counts.MEDIUM} medium`);
+  if (parts.length === 0 && counts.LOW) parts.push(`${counts.LOW} low`);
+  return parts.join(", ");
+}
+
+function formatTopFindingDetail(item) {
+  if (!item?.topFinding) return "";
+  const f = item.topFinding;
+  const valPart =
+    f.reported && f.computed
+      ? ` (${f.reported} vs ${f.computed})`
+      : f.reported
+        ? ` (${f.reported})`
+        : "";
+  const pagePart = f.page ? ` p.${f.page}` : "";
+  return `${f.severity} ${f.label}${valPart}${pagePart}`;
+}
+
+/**
+ * Generate ready-to-paste Twitter/X summary drafts (single post <=280 chars + thread <=280 chars/tweet).
+ * - Leads with any finding in the seed paper itself (especially CRITICAL / HIGH / MEDIUM).
+ * - Summarizes CRITICAL / HIGH / MEDIUM issues in the broader spider web (Tier 1 vs Tier 2 cleanly split).
+ * - Explicitly credits pubbug.org and states findings have NOT yet been counter-checked by other models.
+ */
+export function generateTweetSummary(manifest) {
+  const stats = computeCohortAnalytics(manifest);
+  const works = (manifest.works || []).filter((w) => w.tier !== "excluded_homonym");
+  const seedWorks = works.filter((w) => w.tier === "seed");
+  const tier1Works = works.filter((w) => w.tier === "tier1");
+  const tier2Works = works.filter((w) => w.tier === "tier2");
+
+  const seedVerified = summarizeWorkFindings(seedWorks, { verifiedOnly: true });
+  const seedFlagged = summarizeWorkFindings(
+    seedWorks.filter((w) => w.reviewStatus === "flagged_unverified"),
+    { verifiedOnly: false },
+  );
+  const tier1Verified = summarizeWorkFindings(tier1Works, { verifiedOnly: true });
+  const tier2Verified = summarizeWorkFindings(tier2Works, { verifiedOnly: true });
+  const allFlagged = summarizeWorkFindings(
+    works.filter((w) => w.reviewStatus === "flagged_unverified"),
+    { verifiedOnly: false },
+  );
+
+  const primarySeed = seedWorks[0] || null;
+  const seedRef = primarySeed?.doi || manifest.seed?.doi || redactOutboundText(manifest.title || "target paper");
+  const targetLabel =
+    manifest.confirmedAuthors?.[0]?.name ||
+    manifest.query?.name ||
+    redactOutboundText(manifest.title || "this author");
+
+  const attributionSuffix = "Checked via pubbug.org (not yet counter-checked by other models).";
+  const shortAttributionSuffix = "via pubbug.org — not yet counter-checked by other models.";
+
+  // Build Headline (prioritize seed paper CRITICAL/HIGH/MEDIUM finding first!)
+  let headlineType = "clean";
+  let headlineBody = "";
+
+  if (seedVerified.items.length > 0) {
+    headlineType = "seed_verified";
+    const top = seedVerified.items[0];
+    const ref = top.doi || seedRef;
+    const more = seedVerified.items.length > 1 ? ` (+${seedVerified.items.length - 1} other seed paper)` : "";
+    headlineBody = `In ${ref}: ${formatTopFindingDetail(top)}${more}.`;
+  } else if (seedFlagged.items.length > 0) {
+    headlineType = "seed_flagged_unverified";
+    const top = seedFlagged.items[0];
+    const ref = top.doi || seedRef;
+    headlineBody = `Preliminary check on ${ref} flagged ${formatTopFindingDetail(top)} (pending manual PDF check).`;
+  } else if (tier1Verified.items.length > 0) {
+    headlineType = "tier1_verified";
+    const top = tier1Verified.items[0];
+    const seedNote = primarySeed
+      ? `Seed paper (${primarySeed.doi || seedRef}) showed no verified flags; `
+      : "";
+    headlineBody = `${seedNote}In ${targetLabel}'s papers: ${formatTopFindingDetail(top)} (${top.doi || "Tier 1"}).`;
+  } else if (tier2Verified.items.length > 0) {
+    headlineType = "tier2_verified";
+    const top = tier2Verified.items[0];
+    headlineBody = `Target papers clean so far; 1-hop co-author paper (${top.doi || "Tier 2"}) had ${formatTopFindingDetail(top)}.`;
+  } else if (allFlagged.items.length > 0) {
+    headlineType = "spider_flagged_unverified";
+    const top = allFlagged.items[0];
+    headlineBody = `Initial spider on ${targetLabel} flagged ${allFlagged.items.length} paper(s) (top: ${formatTopFindingDetail(top)}) pending manual PDF check.`;
+  } else {
+    headlineType = "clean";
+    headlineBody = `Checked ${stats.overall.auditedCount} paper(s) for ${primarySeed?.doi || targetLabel}: 0 verified statistical/arithmetic discrepancies in audited OA PDFs.`;
+  }
+
+  // Broader spider web summary clause (CRITICAL / HIGH / MEDIUM)
+  const webParts = [];
+  if (tier1Verified.items.length > 0) {
+    const sevStr = formatSeverityCounts(tier1Verified.counts);
+    webParts.push(
+      `Author's other papers (T1): ${tier1Verified.items.length}/${Math.max(stats.seedAndTier1.auditedCount - seedWorks.filter((w) => w.reviewStatus !== "unaudited").length, tier1Verified.items.length)} audited w/ verified issues (${sevStr})`,
+    );
+  }
+  if (tier2Verified.items.length > 0) {
+    const sevStr = formatSeverityCounts(tier2Verified.counts);
+    webParts.push(
+      `Co-author ring (T2, excl. author): ${tier2Verified.items.length}/${Math.max(stats.tier2.auditedCount, tier2Verified.items.length)} audited (${sevStr})`,
+    );
+  }
+  const hasBroaderSpider = tier1Works.length > 0 || tier2Works.length > 0;
+  const compactWeb =
+    tier1Verified.items.length > 0 || tier2Verified.items.length > 0
+      ? `Spider: ${[
+          tier1Verified.items.length > 0
+            ? `T1 ${tier1Verified.items.length} paper(s) (${formatSeverityCounts(tier1Verified.counts)})`
+            : "",
+          tier2Verified.items.length > 0
+            ? `T2 co-authors ${tier2Verified.items.length} (${formatSeverityCounts(tier2Verified.counts)})`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("; ")}.`
+      : hasBroaderSpider && stats.overall.auditedCount > seedWorks.length
+        ? `Broader spider: ${stats.overall.auditedCount} audited across ${stats.overall.totalWorks} disambiguated DOIs.`
+        : "";
+
+  // Single copy-and-paste tweet (<= 280 chars)
+  const singleCore = [headlineBody, compactWeb].filter(Boolean).join(" ");
+  const singlePost = fitTweetWithSuffix(singleCore, shortAttributionSuffix, TWEET_MAX_CHARS);
+
+  // Thread (2–3 tweets, each <= 280 chars)
+  const rawThread = [];
+  rawThread.push({
+    body: headlineBody,
+    suffix: attributionSuffix,
+  });
+
+  if (hasBroaderSpider || tier1Verified.items.length > 0 || tier2Verified.items.length > 0 || allFlagged.items.length > 0) {
+    const spiderLines = [];
+    if (webParts.length > 0) {
+      spiderLines.push(`Broader spider: ${webParts.join(". ")}.`);
+    } else if (allFlagged.items.length > 0) {
+      spiderLines.push(
+        `Broader spider: ${allFlagged.items.length} paper(s) have unverified automated flags awaiting manual PDF verification (${formatSeverityCounts(allFlagged.counts)}).`,
+      );
+    } else {
+      spiderLines.push(
+        `Broader spider: ${stats.seedAndTier1.auditedCount}/${stats.seedAndTier1.totalWorks} target-author DOIs & ${stats.tier2.auditedCount}/${stats.tier2.totalWorks} co-author DOIs audited with 0 verified discrepancies.`,
+      );
+    }
+    const notable = [...tier1Verified.items, ...tier2Verified.items].find(
+      (it) => it.doi && it.doi !== seedVerified.items[0]?.doi,
+    );
+    if (notable) {
+      spiderLines.push(`Notable (${notable.tier.toUpperCase()} ${notable.doi}): ${formatTopFindingDetail(notable)}.`);
+    }
+    rawThread.push({
+      body: spiderLines.join(" "),
+      suffix: "",
+    });
+  }
+
+  const wf = stats.coverageWaterfall;
+  const publishedLink = works.find((w) => w.publishedUrl)?.publishedUrl || "";
+  const coverageBits = [
+    `Coverage: ${wf.auditedCount}/${wf.actualArticlesTotal || wf.totalAdmitted} articles audited`,
+    stats.excludedHomonymsCount > 0 ? `${stats.excludedHomonymsCount} homonym(s) excluded` : "",
+    wf.counts.paywalled_closed_articles > 0 ? `${wf.counts.paywalled_closed_articles} paywalled` : "",
+  ].filter(Boolean);
+  const closingPrefix = `${coverageBits.join(", ")}.${publishedLink ? ` Record: ${publishedLink}` : ""}`;
+  rawThread.push({
+    body: closingPrefix,
+    suffix: "Deterministic checks via pubbug.org; not yet counter-checked by other models.",
+  });
+
+  const totalTweets = rawThread.length;
+  const thread = rawThread.map((item, idx) => {
+    const prefix = `${idx + 1}/${totalTweets} `;
+    const text = prefix + fitTweetWithSuffix(item.body, item.suffix, TWEET_MAX_CHARS - prefix.length);
+    return {
+      index: idx + 1,
+      total: totalTweets,
+      text,
+      chars: text.length,
+    };
+  });
+
+  return {
+    headlineType,
+    singlePost: {
+      text: singlePost,
+      chars: singlePost.length,
+    },
+    thread,
+    counts: {
+      seedVerified: seedVerified.counts,
+      tier1Verified: tier1Verified.counts,
+      tier2Verified: tier2Verified.counts,
+    },
+    caveats: {
+      creditsPubBug: true,
+      explicitNotCounterChecked: true,
+    },
+  };
+}
+
+export function generateTweetSummaryMarkdown(manifest) {
+  const summary = generateTweetSummary(manifest);
+  const lines = [
+    `# Copy-and-Paste Tweet Drafts — ${manifest.title}`,
+    "",
+    "> **Evidence-Only Reminder:** Credits `pubbug.org` and explicitly notes that findings have **not yet been counter-checked by other models**. Review numbers against the original PDF before posting.",
+    "",
+    `## Option 1: Single Post (${summary.singlePost.chars}/${TWEET_MAX_CHARS} chars)`,
+    "",
+    "```text",
+    summary.singlePost.text,
+    "```",
+    "",
+    `## Option 2: Thread (${summary.thread.length} tweets)`,
+    "",
+  ];
+  for (const t of summary.thread) {
+    lines.push(`### Tweet ${t.index}/${t.total} (${t.chars}/${TWEET_MAX_CHARS} chars)`, "", "```text", t.text, "```", "");
+  }
+  return lines.join("\n");
+}
+
 export async function exportQueueBundle(manifest, outputDir) {
   const dir = resolve(outputDir);
   await mkdir(dir, { recursive: true });
@@ -376,6 +684,7 @@ export async function exportQueueBundle(manifest, outputDir) {
     ["SPIDER-REPORT.md", generateSpiderReportMarkdown(manifest)],
     ["LAB-BRIEF.md", generateStudentLabBriefMarkdown(manifest)],
     ["COHORT-SUMMARY.html", generateCohortTableHtml(manifest)],
+    ["TWEETS.md", generateTweetSummaryMarkdown(manifest)],
     ["tier1_dois.txt", tier1.map((w) => w.doi).filter(Boolean).join("\n") + (tier1.length ? "\n" : "")],
     ["tier1_works.csv", generateWorksCsv(tier1)],
     ["tier2_coauthor_ring_dois.txt", tier2.map((w) => w.doi).filter(Boolean).join("\n") + (tier2.length ? "\n" : "")],

@@ -18,6 +18,8 @@ import {
   generateCohortTableHtml,
   generateSpiderReportMarkdown,
   generateStudentLabBriefMarkdown,
+  generateTweetSummary,
+  generateTweetSummaryMarkdown,
 } from "./exporters.mjs";
 import {
   cloneDemoIntoWorkspace,
@@ -514,6 +516,22 @@ export function createAppHandler({
         const { manifest } = await loadManifest(activeDir);
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         res.end(generateCohortTableHtml(manifest));
+        return;
+      }
+
+      if (req.method === "GET" && path === "/api/export/tweets") {
+        const { manifest } = await loadManifest(activeDir);
+        sendJson(res, 200, {
+          ...generateTweetSummary(manifest),
+          markdown: generateTweetSummaryMarkdown(manifest),
+        });
+        return;
+      }
+
+      if (req.method === "GET" && path === "/api/export/tweets.md") {
+        const { manifest } = await loadManifest(activeDir);
+        res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8" });
+        res.end(generateTweetSummaryMarkdown(manifest));
         return;
       }
 

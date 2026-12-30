@@ -61,6 +61,17 @@ test("Local app handler serves UI, Hub Demo Lab, Brief export, and preflight-gat
     assert.equal(briefRes.status, 200);
     assert.match(briefRes.text, /Lab Literature Due-Diligence Brief/);
 
+    const tweetsRes = await invokeHandler(handler, "GET", "/api/export/tweets");
+    assert.equal(tweetsRes.status, 200);
+    const tweets = tweetsRes.json();
+    assert.ok(tweets.singlePost.chars <= 280);
+    assert.match(tweets.singlePost.text, /pubbug\.org/i);
+    assert.match(tweets.singlePost.text, /not yet counter-checked by other models/i);
+
+    const tweetsMdRes = await invokeHandler(handler, "GET", "/api/export/tweets.md");
+    assert.equal(tweetsMdRes.status, 200);
+    assert.match(tweetsMdRes.text, /Copy-and-Paste Tweet Drafts/);
+
     const handoffRes = await invokeHandler(handler, "POST", "/api/paper/handoff", {
       paperId: "10.99999/demo.2025.001",
     });
@@ -80,6 +91,9 @@ test("CLI status and handoff commands run cleanly on bundled Meridian Demo Lab",
 
   const codeHandoff = await runCli(["handoff", "10.99999/demo.2025.001", "--dir", demoDir, "--json"]);
   assert.equal(codeHandoff, 0);
+
+  const codeTweets = await runCli(["export", "--format", "tweets", "--dir", demoDir, "--json"]);
+  assert.equal(codeTweets, 0);
 });
 
 test("Server /api/seed/tweet/preview, /api/seed/paper, and CLI tweet/seed accept Twitter/X URLs", async () => {
