@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import {
   exportTweetInfographics,
   findHeadlessBrowser,
   parseInterval,
+  renderPdfReceiptsCardHtml,
   renderReceiptCardHtml,
   renderScorecardHtml,
 } from "../../src/infographics.mjs";
@@ -137,6 +138,134 @@ test("exportTweetInfographics writes HTML, manifest, PNGs (when browser present)
         assert.equal(stagedStat.size, pngStat.size);
         assert.equal(card.stagedUploadFilename, card.filename);
       }
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+// Minimal 1x1 white PNG for deterministic offline imagePath embedding tests
+const TINY_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+test("buildInfographicSpec and renderPdfReceiptsCardHtml support paired PDF excerpts, split-table stacks, and highlight overlays", () => {
+  const dataUri = `data:image/png;base64,${TINY_PNG_BASE64}`;
+  const pdfReceiptsOverride = {
+    headline: "Direct screenshots from published open-access PDFs",
+    subline: "Three verified examples (pubbug.org/records/2045–2054)",
+    panels: [
+      {
+        title: '1. Text says "mostly male" — Table 1 shows 57.6% female',
+        meta: "JCDD 2025 · #2045",
+        shots: [
+          {
+            imageDataUri: dataUri,
+            highlights: [{ left: 45, top: 27.5, width: 16.5, height: 23, tone: "amber" }],
+          },
+          {
+            dividerText: "▼ One page later in the same PDF (page 6) ▼",
+            imageDataUri: dataUri,
+            highlights: [{ left: 2, top: 5, width: 95.5, height: 21, tone: "red" }],
+          },
+        ],
+        calloutLead: "Text on p. 6",
+        callout: "says predominantly male, while Table 1 reports 19/33 (57.6%) female.",
+      },
+      {
+        title: "2. Identical 95% interval copied across rows",
+        meta: "JCDD 2025 · #2046",
+        shots: [{ imageDataUri: dataUri, highlights: [{ left: 50, top: 40, width: 30, height: 30, tone: "red" }] }],
+        callout: "Both rows print 0.974–1.038 despite different point estimates.",
+      },
+      {
+        title: "3. Identical row rates (~48%), yet printed p < 0.001",
+        meta: "SMJ 2024 · #2053",
+        shots: [
+          {
+            kind: "split-table",
+            separatorText: "• • •",
+            headerImageDataUri: dataUri,
+            rowImageDataUri: dataUri,
+            highlights: [{ left: 0.4, top: 4, width: 99, height: 90, tone: "red", target: "row" }],
+          },
+        ],
+        callout: "Exact chi-square p = 0.985, not <0.001.",
+        calloutTone: "red",
+      },
+    ],
+    qcNumbers: ["57.6%", "0.974–1.038", "p = 0.985"],
+  };
+
+  const spec = buildInfographicSpec(DEMO_MANIFEST, { pdfReceiptsOverride });
+  assert.equal(spec.cards.length, 3);
+  const [receipt, pdfReceipts, scorecard] = spec.cards;
+  assert.equal(receipt.kind, "receipt");
+  assert.equal(receipt.targetTweetIndex, 1);
+  assert.equal(pdfReceipts.kind, "pdf_receipts");
+  assert.equal(pdfReceipts.targetTweetIndex, 2);
+  assert.equal(pdfReceipts.filename, "tweet2_pdf_receipts.png");
+  assert.equal(scorecard.kind, "scorecard");
+  assert.equal(scorecard.targetTweetIndex, 3);
+
+  const html = renderPdfReceiptsCardHtml(pdfReceipts);
+  assert.match(html, /1600px/);
+  assert.match(html, /900px/);
+  assert.match(html, /PUBBUG · PUBLISHED PDF EXCERPTS/);
+  assert.match(html, /One page later in the same PDF \(page 6\)/);
+  assert.match(html, /split-table-stack/);
+  assert.match(html, /split-table-sep/);
+  assert.match(html, /class="hl"/);
+  assert.match(html, /class="hl-red"/);
+  assert.match(html, /<strong>Text on p\. 6<\/strong>/);
+  assert.match(html, /pubbug\.org/i);
+  assert.match(html, /not yet double-checked/i);
+});
+
+test("exportTweetInfographics embeds local imagePath crops into tweet2_pdf_receipts.html and renders 3 PNGs", async () => {
+  const tmp = await mkdtemp(join(tmpdir(), "ayp-pdf-receipts-test-"));
+  const outDir = join(tmp, "infographics");
+  const stageDir = join(tmp, "browser_sandbox", "uploads");
+  const sampleCropPath = join(tmp, "sample_crop.png");
+  try {
+    await writeFile(sampleCropPath, Buffer.from(TINY_PNG_BASE64, "base64"));
+    const browserBin = await findHeadlessBrowser();
+    const res = await exportTweetInfographics(DEMO_MANIFEST, outDir, {
+      renderPng: Boolean(browserBin),
+      stageUploadsDir: stageDir,
+      pdfReceiptsOverride: {
+        headline: "Direct screenshot from the published PDF",
+        panels: [
+          {
+            title: "Text contradicts Table 1",
+            meta: "Demo 2025 · #1",
+            shots: [{ imagePath: sampleCropPath, highlights: [{ left: 10, top: 10, width: 80, height: 20, tone: "sky" }] }],
+            callout: "Printed table directly contradicts prose summary.",
+          },
+        ],
+      },
+    });
+
+    assert.equal(res.cards.length, 3);
+    const pdfCard = res.cards.find((c) => c.kind === "pdf_receipts");
+    assert.ok(pdfCard);
+    assert.equal(pdfCard.targetTweetIndex, 2);
+    assert.equal(pdfCard.filename, "tweet2_pdf_receipts.png");
+
+    const html = await readFile(pdfCard.htmlPath, "utf8");
+    assert.match(html, /data:image\/png;base64,/);
+    assert.match(html, /grid one-col/);
+    assert.match(html, /class="hl-sky"/);
+
+    const mfRaw = JSON.parse(await readFile(res.manifestPath, "utf8"));
+    assert.equal(mfRaw.cards.length, 3);
+    assert.ok(mfRaw.qcChecklist.some((item) => /PDF receipt crops/i.test(item)));
+
+    if (browserBin) {
+      assert.equal(pdfCard.pngRendered, true, `PDF receipts PNG failed: ${pdfCard.pngError}`);
+      const pngStat = await stat(pdfCard.pngPath);
+      assert.ok(pngStat.size > 5000);
+      const stagedStat = await stat(pdfCard.stagedUploadPath);
+      assert.equal(stagedStat.size, pngStat.size);
     }
   } finally {
     await rm(tmp, { recursive: true, force: true });

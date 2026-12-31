@@ -49,7 +49,7 @@ const USAGE = [
   "  audit-your-prof scan [<doi|paper-id> | --all] [--only-unscanned] [--dir <dir>] [--pubbug <path>] [--json]",
   "  audit-your-prof submit-pubbug [<doi|paper-id> | --all] [--dir <dir>] [--api-key <pb_ag_...>] [--allow-duplicate] [--json]",
   "  audit-your-prof status [--dir <dir>] [--json]",
-  "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report|html|tweets|infographics] [--out <path>] [--stage-uploads <dir>] [--no-png] [--json]",
+  "  audit-your-prof export [--dir <dir>] [--format bundle|brief|report|html|tweets|infographics] [--spec <file.json>] [--out <path>] [--stage-uploads <dir>] [--no-png] [--json]",
   "  audit-your-prof handoff <doi|paper-id> [--dir <dir>] [--json]",
   "  audit-your-prof app [--port <4322>] [--workspace <dir>] [--open]",
   "  audit-your-prof ui [--dir <dir>] [--port <4322>] [--open]",
@@ -57,7 +57,7 @@ const USAGE = [
 
 const VALUE_FLAGS = new Set([
   "--name", "--affiliation", "--orcid", "--dir", "--port", "--workspace", "--paper",
-  "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--out", "--stage-uploads", "--api-key", "--openalex-key",
+  "--top-coauthors", "--max-works", "--limit", "--pubbug", "--format", "--spec", "--out", "--stage-uploads", "--api-key", "--openalex-key",
 ]);
 
 function getFlag(argv, name) {
@@ -314,10 +314,18 @@ export async function runCli(argv, { sourcesFactory = null, pubbugAdapter = null
     } else if (format === "infographics") {
       const targetDir = outPath ? resolve(outPath) : resolve(dir, "exports", "infographics");
       const stageUploadsDir = getFlag(rest, "--stage-uploads") || "";
+      const specPath = getFlag(rest, "--spec") || "";
       const renderPng = !rest.includes("--no-png");
+      let overrides = {};
+      if (specPath) {
+        overrides = JSON.parse(await readFile(resolve(specPath), "utf8"));
+      }
       const out = await exportTweetInfographics(manifest, targetDir, {
         renderPng,
         stageUploadsDir,
+        receiptOverride: overrides.receiptOverride || null,
+        pdfReceiptsOverride: overrides.pdfReceiptsOverride || null,
+        scorecardOverride: overrides.scorecardOverride || null,
       });
       if (jsonMode) {
         console.log(JSON.stringify(out, null, 2));

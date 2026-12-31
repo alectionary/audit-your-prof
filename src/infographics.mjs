@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { computeCohortAnalytics } from "./analytics.mjs";
@@ -101,9 +101,12 @@ function pickTopVerifiedPaper(works) {
 
 /**
  * Build deterministic, plain-English infographic card specifications from a manifest
- * (with optional receiptOverride / scorecardOverride for multi-seed campaigns).
+ * (with optional receiptOverride / pdfReceiptsOverride / scorecardOverride for multi-seed campaigns).
  */
-export function buildInfographicSpec(manifest, { receiptOverride = null, scorecardOverride = null } = {}) {
+export function buildInfographicSpec(
+  manifest,
+  { receiptOverride = null, pdfReceiptsOverride = null, scorecardOverride = null } = {},
+) {
   const stats = computeCohortAnalytics(manifest);
   const works = (manifest.works || []).filter((w) => w.tier !== "excluded_homonym");
   const seedWorks = works.filter((w) => w.tier === "seed");
@@ -124,8 +127,9 @@ export function buildInfographicSpec(manifest, { receiptOverride = null, scoreca
   let receiptCard;
   if (receiptOverride) {
     receiptCard = {
-      targetTweetIndex: 1,
-      filename: "tweet1_receipt.png",
+      kind: "receipt",
+      targetTweetIndex: receiptOverride.targetTweetIndex ?? 1,
+      filename: receiptOverride.filename || "tweet1_receipt.png",
       badgeLeft: receiptOverride.badgeLeft || "PUBBUG · FIRST-PASS MATH CHECK",
       badgeRight: receiptOverride.badgeRight || "NOT YET DOUBLE-CHECKED",
       headline: receiptOverride.headline,
@@ -167,6 +171,7 @@ export function buildInfographicSpec(manifest, { receiptOverride = null, scoreca
     );
 
     receiptCard = {
+      kind: "receipt",
       targetTweetIndex: 1,
       filename: "tweet1_receipt.png",
       badgeLeft: "PUBBUG · FIRST-PASS MATH CHECK",
@@ -201,6 +206,7 @@ export function buildInfographicSpec(manifest, { receiptOverride = null, scoreca
   } else {
     const audited = stats.overall.auditedCount;
     receiptCard = {
+      kind: "receipt",
       targetTweetIndex: 1,
       filename: "tweet1_receipt.png",
       badgeLeft: "PUBBUG · FIRST-PASS MATH CHECK",
@@ -226,7 +232,39 @@ export function buildInfographicSpec(manifest, { receiptOverride = null, scoreca
     };
   }
 
-  // 2. Network Scorecard Card (Tweet 2/4 or 3/4)
+  // 2. Optional Direct VoR PDF Screenshot "Receipts" Card (Tweet 2/4 when applicable)
+  const pdfSpec = pdfReceiptsOverride || manifest?.pdfReceipts || null;
+  let pdfReceiptsCard = null;
+  if (pdfSpec && Array.isArray(pdfSpec.panels) && pdfSpec.panels.length > 0) {
+    const panelSummaries = pdfSpec.panels
+      .map((p) => [p.title, p.meta ? `(${p.meta})` : "", p.callout].filter(Boolean).join(" "))
+      .join(" | ");
+    const defaultPdfAlt = truncateText(
+      `Direct published PDF excerpts card from pubbug.org: ${pdfSpec.headline || "Published PDF screenshots"}. ${panelSummaries}. First-pass AI check, not yet double-checked by humans or other models.`,
+      950,
+    );
+    pdfReceiptsCard = {
+      kind: "pdf_receipts",
+      targetTweetIndex: pdfSpec.targetTweetIndex ?? 2,
+      filename: pdfSpec.filename || "tweet2_pdf_receipts.png",
+      badgeLeft: pdfSpec.badgeLeft || "PUBBUG · PUBLISHED PDF EXCERPTS",
+      badgeRight: pdfSpec.badgeRight || "NOT YET DOUBLE-CHECKED",
+      headline: pdfSpec.headline || "Direct screenshots from the published open-access PDFs",
+      subline:
+        pdfSpec.subline ||
+        redactOutboundText(manifest.title || "Cropped directly from the published open-access Version of Record PDFs"),
+      layout: pdfSpec.layout || "auto",
+      columnSplit: pdfSpec.columnSplit || "1.06fr 0.94fr",
+      panels: pdfSpec.panels,
+      footer:
+        pdfSpec.footer ||
+        "Direct screenshots cropped from published open-access PDFs · First-pass AI check (not yet double-checked)",
+      altText: pdfSpec.altText || defaultPdfAlt,
+      qcNumbers: pdfSpec.qcNumbers || [],
+    };
+  }
+
+  // 3. Network Scorecard Card (Tweet 2/4 or 3/4)
   const seedVerifiedCount = seedWorks.filter((w) =>
     ["verified_discrepancy", "published", "verified", "tp"].includes(String(w.reviewStatus || "").toLowerCase()),
   ).length;
@@ -244,7 +282,8 @@ export function buildInfographicSpec(manifest, { receiptOverride = null, scoreca
   ).length;
 
   const defaultScorecard = {
-    targetTweetIndex: tier2Works.length > 0 ? 3 : 2,
+    kind: "scorecard",
+    targetTweetIndex: pdfReceiptsCard ? 3 : tier2Works.length > 0 ? 3 : 2,
     filename: "tweet2_scorecard.png",
     badgeLeft: "PUBBUG · AUTHOR & CO-AUTHOR NETWORK CHECK",
     badgeRight: "NOT YET DOUBLE-CHECKED",
@@ -298,12 +337,16 @@ export function buildInfographicSpec(manifest, { receiptOverride = null, scoreca
     ],
   };
 
-  const scorecardCard = scorecardOverride ? { ...defaultScorecard, ...scorecardOverride } : defaultScorecard;
+  const scorecardCard = scorecardOverride
+    ? { ...defaultScorecard, ...scorecardOverride, kind: "scorecard" }
+    : defaultScorecard;
+
+  const cards = pdfReceiptsCard ? [receiptCard, pdfReceiptsCard, scorecardCard] : [receiptCard, scorecardCard];
 
   return {
     width: INFOGRAPHIC_WIDTH,
     height: INFOGRAPHIC_HEIGHT,
-    cards: [receiptCard, scorecardCard],
+    cards,
   };
 }
 
@@ -468,6 +511,182 @@ export function renderReceiptCardHtml(card) {
 </html>`;
 }
 
+function renderHighlightBoxes(highlights, targetFilter = null) {
+  return (highlights || [])
+    .filter((h) => {
+      if (!targetFilter) return true;
+      const t = h.target || "row";
+      return t === targetFilter || t === "all";
+    })
+    .map((h) => {
+      const tone = String(h.tone || "amber").toLowerCase();
+      const cls = tone === "red" ? "hl-red" : tone === "sky" ? "hl-sky" : "hl";
+      const left = Number(h.left);
+      const top = Number(h.top);
+      const width = Number(h.width);
+      const height = Number(h.height);
+      if (![left, top, width, height].every(Number.isFinite)) return "";
+      return `<div class="${cls}" style="left:${left}%;top:${top}%;width:${width}%;height:${height}%;"></div>`;
+    })
+    .join("");
+}
+
+function renderPdfShotHtml(shot) {
+  const dividerHtml = shot.dividerText ? `<div class="vs-badge">${escHtml(shot.dividerText)}</div>` : "";
+  const imgStyle = shot.maxHeight ? ` style="max-height:${escHtml(shot.maxHeight)};width:auto;max-width:100%;margin:0 auto;"` : "";
+
+  if (shot.kind === "split-table") {
+    const hdrUri = shot.headerImageDataUri || "";
+    const rowUri = shot.rowImageDataUri || "";
+    const sepText = shot.separatorText || "• • •";
+    const hdrHighlights = renderHighlightBoxes(shot.highlights, "header");
+    const rowHighlights = renderHighlightBoxes(shot.highlights, "row");
+    return `${dividerHtml}
+      <div class="split-table-stack">
+        <div class="shot-layer">
+          ${hdrUri ? `<img src="${escHtml(hdrUri)}" alt="${escHtml(shot.headerAlt || "Table header excerpt")}"${imgStyle} />` : ""}
+          ${hdrHighlights}
+        </div>
+        <div class="split-table-sep">${escHtml(sepText)}</div>
+        <div class="shot-layer">
+          ${rowUri ? `<img src="${escHtml(rowUri)}" alt="${escHtml(shot.rowAlt || "Table row excerpt")}"${imgStyle} />` : ""}
+          ${rowHighlights}
+        </div>
+      </div>`;
+  }
+
+  const uri = shot.imageDataUri || "";
+  const hlHtml = renderHighlightBoxes(shot.highlights);
+  return `${dividerHtml}
+    <div class="shot-wrap">
+      <div class="shot-layer">
+        ${uri ? `<img src="${escHtml(uri)}" alt="${escHtml(shot.alt || "Published PDF excerpt")}"${imgStyle} />` : ""}
+        ${hlHtml}
+      </div>
+    </div>`;
+}
+
+function renderPdfPanelHtml(panel, defaultGrow = false) {
+  const growCls = panel.grow ?? defaultGrow ? " grow" : "";
+  const tone = String(panel.calloutTone || "amber").toLowerCase();
+  const calloutCls = tone === "red" ? "callout callout-red" : tone === "sky" ? "callout callout-sky" : "callout";
+  const shotsHtml = (panel.shots || []).map(renderPdfShotHtml).join("\n");
+  let calloutHtml = "";
+  if (panel.callout || panel.calloutLead) {
+    const lead = panel.calloutLead ? `<strong>${escHtml(panel.calloutLead)}</strong>` : "";
+    const sep = panel.calloutLead && panel.callout ? " " : "";
+    calloutHtml = `<div class="${calloutCls}">${lead}${sep}${escHtml(panel.callout || "")}</div>`;
+  }
+  return `
+    <div class="card${growCls}">
+      <div class="card-hdr">
+        <div class="card-title">${escHtml(panel.title || "")}</div>
+        ${panel.meta ? `<div class="card-meta">${escHtml(panel.meta)}</div>` : ""}
+      </div>
+      ${shotsHtml}
+      ${calloutHtml}
+    </div>`;
+}
+
+/**
+ * Render Optional Card (Direct VoR PDF Screenshot "Receipts" Card) as a self-contained 1600x900 HTML document.
+ * Supports 1-panel, 2-panel, and 3-panel layouts, paired comparison excerpts with divider badges,
+ * split-table header+row stacks, and percentage-positioned amber/red/sky highlight overlays.
+ */
+export function renderPdfReceiptsCardHtml(card) {
+  const panels = Array.isArray(card.panels) ? card.panels : [];
+  const requestedLayout = String(card.layout || "auto").toLowerCase();
+  const useOneCol = requestedLayout === "one-column" || (requestedLayout === "auto" && panels.length <= 1);
+
+  let gridHtml = "";
+  if (useOneCol) {
+    const body = panels.map((p) => renderPdfPanelHtml(p, true)).join("\n");
+    gridHtml = `<div class="grid one-col"><div class="col">${body}</div></div>`;
+  } else {
+    const hasExplicitCols = panels.some((p) => p.column === "left" || p.column === "right");
+    const leftPanels = [];
+    const rightPanels = [];
+    if (hasExplicitCols) {
+      for (const p of panels) {
+        if (p.column === "right") rightPanels.push(p);
+        else leftPanels.push(p);
+      }
+    } else if (panels.length === 2) {
+      leftPanels.push(panels[0]);
+      rightPanels.push(panels[1]);
+    } else {
+      leftPanels.push(panels[0]);
+      rightPanels.push(...panels.slice(1));
+    }
+    const leftHtml = leftPanels.map((p) => renderPdfPanelHtml(p, leftPanels.length === 1)).join("\n");
+    const rightHtml = rightPanels.map((p) => renderPdfPanelHtml(p, rightPanels.length === 1)).join("\n");
+    const colsStyle = card.columnSplit ? ` style="grid-template-columns:${escHtml(card.columnSplit)};"` : "";
+    gridHtml = `<div class="grid"${colsStyle}>
+      <div class="col">${leftHtml}</div>
+      <div class="col">${rightHtml}</div>
+    </div>`;
+  }
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1600px; height: 900px; overflow: hidden; background: #0f172a; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .frame { width: 1600px; height: 900px; padding: 36px 48px 32px; display: flex; flex-direction: column; justify-content: space-between; background: radial-gradient(circle at 86% 12%, rgba(56,189,248,0.12), transparent 42%), #0f172a; }
+  .top-bar { display: flex; align-items: center; justify-content: space-between; }
+  .pill { font-size: 16px; font-weight: 700; letter-spacing: 0.08em; padding: 7px 16px; border-radius: 999px; }
+  .pill-brand { background: rgba(56,189,248,0.14); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35); }
+  .pill-caveat { background: rgba(245,158,11,0.14); color: #fcd34d; border: 1px solid rgba(245,158,11,0.35); }
+  h1 { margin-top: 12px; font-size: 38px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em; }
+  .subline { margin-top: 6px; font-size: 18px; color: #94a3b8; font-weight: 500; }
+  .grid { flex: 1; display: grid; grid-template-columns: 1.06fr 0.94fr; gap: 22px; margin: 16px 0 14px; min-height: 0; }
+  .grid.one-col { grid-template-columns: 1fr; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+  .card { background: #1e293b; border: 1px solid #334155; border-radius: 18px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .card.grow { flex: 1; justify-content: space-between; }
+  .card-hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .card-title { font-size: 19px; font-weight: 700; color: #f8fafc; }
+  .card-meta { font-size: 14px; font-weight: 600; color: #7dd3fc; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+  .shot-wrap { position: relative; background: #ffffff; border-radius: 10px; overflow: hidden; border: 2px solid #475569; padding: 4px 6px; }
+  .shot-wrap img { display: block; width: 100%; height: auto; }
+  .shot-layer { position: relative; }
+  .hl { position: absolute; border: 3px solid #f59e0b; background: rgba(245,158,11,0.16); border-radius: 4px; pointer-events: none; }
+  .hl-red { position: absolute; border: 3px solid #ef4444; background: rgba(239,68,68,0.14); border-radius: 4px; pointer-events: none; }
+  .hl-sky { position: absolute; border: 3px solid #38bdf8; background: rgba(56,189,248,0.15); border-radius: 4px; pointer-events: none; }
+  .callout { font-size: 15px; line-height: 1.35; color: #e2e8f0; background: rgba(15,23,42,0.7); border-left: 4px solid #f59e0b; padding: 8px 12px; border-radius: 0 8px 8px 0; }
+  .callout.callout-red { border-left-color: #ef4444; }
+  .callout.callout-sky { border-left-color: #38bdf8; }
+  .callout strong { color: #fde68a; }
+  .vs-badge { text-align: center; font-size: 13px; font-weight: 800; letter-spacing: 0.08em; color: #fcd34d; text-transform: uppercase; margin: -2px 0; }
+  .split-table-stack { display: flex; flex-direction: column; background: #ffffff; border-radius: 10px; overflow: hidden; border: 2px solid #475569; padding: 4px 6px; }
+  .split-table-stack img { display: block; width: 100%; height: auto; }
+  .split-table-sep { height: 14px; background: #f8fafc; border-top: 1px dashed #94a3b8; border-bottom: 1px dashed #94a3b8; display: flex; align-items: center; justify-content: center; color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: 0.2em; margin: 2px 0; }
+  .footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #334155; padding-top: 12px; font-size: 16px; color: #94a3b8; }
+  .footer-brand { font-weight: 700; color: #f8fafc; }
+</style>
+</head>
+<body>
+  <div class="frame">
+    <div>
+      <div class="top-bar">
+        <span class="pill pill-brand">${escHtml(card.badgeLeft)}</span>
+        <span class="pill pill-caveat">${escHtml(card.badgeRight)}</span>
+      </div>
+      <h1>${escHtml(card.headline)}</h1>
+      <div class="subline">${escHtml(card.subline)}</div>
+    </div>
+    ${gridHtml}
+    <div class="footer">
+      <span>${escHtml(card.footer)}</span>
+      <span class="footer-brand">pubbug.org</span>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 /**
  * Render Card 2 (Plain-English "Network Scorecard" Card) as a self-contained 1600x900 HTML document.
  */
@@ -555,6 +774,178 @@ export function renderScorecardHtml(card) {
 }
 
 /**
+ * Detect a local Ghostscript binary for deterministic high-DPI PDF page rasterization.
+ */
+export async function findGhostscriptBinary(overrideBin = "") {
+  const candidates = [
+    overrideBin,
+    process.env.PUBBUG_GS_BIN,
+    process.env.GS_BIN,
+    "/opt/homebrew/bin/gs",
+    "/usr/local/bin/gs",
+    "/usr/bin/gs",
+  ].filter(Boolean);
+
+  for (const bin of candidates) {
+    try {
+      await access(bin, fsConstants.X_OK);
+      return bin;
+    } catch {
+      // try next
+    }
+  }
+  return "";
+}
+
+async function findExecutable(candidates) {
+  for (const bin of candidates.filter(Boolean)) {
+    try {
+      await access(bin, fsConstants.X_OK);
+      return bin;
+    } catch {
+      // try next
+    }
+  }
+  return "";
+}
+
+/**
+ * Deterministically rasterize one PDF page via Ghostscript and crop a rectangular region
+ * (in rendered pixels at `dpi`, default 240) to a crisp PNG file using macOS `sips` or ImageMagick.
+ */
+export async function cropPdfRegionToPng(
+  { pdfPath, page = 1, dpi = 240, x = 0, y = 0, width, height },
+  outPngPath,
+  { gsBin = "" } = {},
+) {
+  const gs = await findGhostscriptBinary(gsBin);
+  if (!gs) {
+    throw new Error("Ghostscript (gs) binary not found; install ghostscript or pass pre-cropped imagePath");
+  }
+  const pageNum = Math.max(1, Math.round(Number(page) || 1));
+  const dpiNum = Math.max(72, Math.round(Number(dpi) || 240));
+  const xPx = Math.max(0, Math.round(Number(x) || 0));
+  const yPx = Math.max(0, Math.round(Number(y) || 0));
+  const wPx = Math.round(Number(width) || 0);
+  const hPx = Math.round(Number(height) || 0);
+  if (wPx <= 0 || hPx <= 0) {
+    throw new Error(`Invalid PDF crop dimensions: width=${wPx}, height=${hPx}`);
+  }
+
+  const tmpDir = await mkdtemp(join(tmpdir(), "ayp-pdf-crop-"));
+  const fullPng = join(tmpDir, `page_${pageNum}.png`);
+  const targetPng = resolve(outPngPath);
+  try {
+    await execFileAsync(
+      gs,
+      [
+        "-dSAFER",
+        "-dBATCH",
+        "-dNOPAUSE",
+        "-sDEVICE=png16m",
+        `-r${dpiNum}`,
+        `-dFirstPage=${pageNum}`,
+        `-dLastPage=${pageNum}`,
+        `-sOutputFile=${fullPng}`,
+        resolve(pdfPath),
+      ],
+      { timeout: 30_000 },
+    );
+
+    const sipsBin = await findExecutable(["/usr/bin/sips"]);
+    if (sipsBin) {
+      await execFileAsync(
+        sipsBin,
+        ["-c", String(hPx), String(wPx), "--cropOffset", String(yPx), String(xPx), fullPng, "--out", targetPng],
+        { timeout: 20_000 },
+      );
+    } else {
+      const magickBin = await findExecutable(["/opt/homebrew/bin/magick", "/usr/local/bin/magick", "/usr/bin/magick", "/usr/bin/convert"]);
+      if (!magickBin) {
+        throw new Error("Neither macOS sips nor ImageMagick (magick/convert) found for PNG cropping");
+      }
+      await execFileAsync(
+        magickBin,
+        [fullPng, "-crop", `${wPx}x${hPx}+${xPx}+${yPx}`, "+repage", targetPng],
+        { timeout: 20_000 },
+      );
+    }
+
+    const info = await stat(targetPng);
+    return { cropped: info.size > 0, pngPath: targetPng, bytes: info.size, dpi: dpiNum };
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function imageFileToDataUri(filePath) {
+  const buf = await readFile(resolve(filePath));
+  const ext = extname(filePath).toLowerCase();
+  const mime =
+    ext === ".jpg" || ext === ".jpeg"
+      ? "image/jpeg"
+      : ext === ".webp"
+        ? "image/webp"
+        : ext === ".gif"
+          ? "image/gif"
+          : ext === ".svg"
+            ? "image/svg+xml"
+            : "image/png";
+  return `data:${mime};base64,${buf.toString("base64")}`;
+}
+
+async function resolvePdfReceiptsCardAssets(card, outputDir) {
+  const cropsDir = join(outputDir, "crops");
+  let cropsDirReady = false;
+  async function ensureCropsDir() {
+    if (!cropsDirReady) {
+      await mkdir(cropsDir, { recursive: true });
+      cropsDirReady = true;
+    }
+  }
+
+  async function resolveOneImage({ dataUri, imagePath, crop }, cropName) {
+    if (dataUri) return dataUri;
+    if (imagePath) return imageFileToDataUri(imagePath);
+    if (crop) {
+      await ensureCropsDir();
+      const outPath = join(cropsDir, `${cropName}.png`);
+      await cropPdfRegionToPng(crop, outPath);
+      return imageFileToDataUri(outPath);
+    }
+    return "";
+  }
+
+  const resolvedPanels = [];
+  for (let pIdx = 0; pIdx < (card.panels || []).length; pIdx++) {
+    const panel = card.panels[pIdx];
+    const resolvedShots = [];
+    for (let sIdx = 0; sIdx < (panel.shots || []).length; sIdx++) {
+      const shot = panel.shots[sIdx];
+      if (shot.kind === "split-table") {
+        const headerImageDataUri = await resolveOneImage(
+          { dataUri: shot.headerImageDataUri, imagePath: shot.headerImagePath, crop: shot.headerCrop },
+          `panel${pIdx + 1}_shot${sIdx + 1}_header`,
+        );
+        const rowImageDataUri = await resolveOneImage(
+          { dataUri: shot.rowImageDataUri, imagePath: shot.rowImagePath, crop: shot.rowCrop },
+          `panel${pIdx + 1}_shot${sIdx + 1}_row`,
+        );
+        resolvedShots.push({ ...shot, headerImageDataUri, rowImageDataUri });
+      } else {
+        const imageDataUri = await resolveOneImage(
+          { dataUri: shot.imageDataUri, imagePath: shot.imagePath, crop: shot.crop },
+          `panel${pIdx + 1}_shot${sIdx + 1}`,
+        );
+        resolvedShots.push({ ...shot, imageDataUri });
+      }
+    }
+    resolvedPanels.push({ ...panel, shots: resolvedShots });
+  }
+  return { ...card, panels: resolvedPanels };
+}
+
+/**
  * Detect a local Chromium-family browser binary capable of --headless=new --screenshot.
  */
 export async function findHeadlessBrowser(overrideBin = "") {
@@ -631,6 +1022,7 @@ export async function exportTweetInfographics(
     stageUploadsDir = "",
     browserBin = "",
     receiptOverride = null,
+    pdfReceiptsOverride = null,
     scorecardOverride = null,
   } = {},
 ) {
@@ -641,15 +1033,25 @@ export async function exportTweetInfographics(
     await mkdir(stageDir, { recursive: true });
   }
 
-  const spec = buildInfographicSpec(manifest, { receiptOverride, scorecardOverride });
+  const spec = buildInfographicSpec(manifest, { receiptOverride, pdfReceiptsOverride, scorecardOverride });
   const renderedCards = [];
+  let hasPdfReceipts = false;
 
   for (let i = 0; i < spec.cards.length; i++) {
-    const card = spec.cards[i];
+    let card = spec.cards[i];
     const base = card.filename.replace(/\.png$/i, "");
     const htmlPath = join(dir, `${base}.html`);
     const pngPath = join(dir, `${base}.png`);
-    const html = i === 0 ? renderReceiptCardHtml(card) : renderScorecardHtml(card);
+    let html;
+    if (card.kind === "pdf_receipts") {
+      hasPdfReceipts = true;
+      card = await resolvePdfReceiptsCardAssets(card, dir);
+      html = renderPdfReceiptsCardHtml(card);
+    } else if (card.kind === "scorecard" || (!card.kind && i > 0)) {
+      html = renderScorecardHtml(card);
+    } else {
+      html = renderReceiptCardHtml(card);
+    }
     await writeFile(htmlPath, html, "utf8");
 
     let pngInfo = { rendered: false, reason: "PNG rendering disabled" };
@@ -670,6 +1072,7 @@ export async function exportTweetInfographics(
     }
 
     renderedCards.push({
+      kind: card.kind || (i === 0 ? "receipt" : "scorecard"),
       targetTweetIndex: card.targetTweetIndex,
       filename: card.filename,
       htmlPath,
@@ -686,18 +1089,25 @@ export async function exportTweetInfographics(
     });
   }
 
+  const qcChecklist = [
+    "Visually inspect every rendered PNG via read_file before uploading",
+    "Verify every printed & recomputed number matches the primary PDF digit-for-digit",
+    "Confirm plain-English labels (zero stats jargon) and calm, non-accusatory framing",
+    "Confirm baked-in pubbug.org attribution + 'First-pass AI check — not yet double-checked' footer is legible",
+    ...(hasPdfReceipts
+      ? [
+          "PDF receipt crops: confirm zero peeking adjacent row tops/descenders, zero clipped left/right edge characters, and cleanly aligned highlight boxes",
+        ]
+      : []),
+    "Attach via browser_sandbox/uploads/<filename> and pause inside X Reply modal for human approval before posting",
+  ];
+
   const manifestOut = {
     generatedAt: new Date().toISOString(),
     width: spec.width,
     height: spec.height,
     leaveLastTweetImageFreeForPubBugCard: true,
-    qcChecklist: [
-      "Visually inspect every rendered PNG via read_file before uploading",
-      "Verify every printed & recomputed number matches the primary PDF digit-for-digit",
-      "Confirm plain-English labels (zero stats jargon) and calm, non-accusatory framing",
-      "Confirm baked-in pubbug.org attribution + 'First-pass AI check — not yet double-checked' footer is legible",
-      "Attach via browser_sandbox/uploads/<filename> and pause inside X Reply modal for human approval before posting",
-    ],
+    qcChecklist,
     cards: renderedCards,
   };
 
